@@ -67,7 +67,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$GITHUB_REF" != refs/tags/* ]]; then
-            TAG="v1.2.0"
+            TAG="v1.2.1"
           fi
           OUT="LinkDrop-${TAG}-arm64-v8a-release.apk"
           cp app/build/outputs/apk/release/app-release.apk "$OUT"
@@ -92,16 +92,11 @@ jobs:
           SHA256: ${{ steps.apk.outputs.sha256 }}
         run: |
           cat <<'EOF' > release-notes.md
-          **LinkDrop v1.2.0** — minimalist, ad-free, 100% zero-login Android media downloader (`minSdk 29`, `targetSdk 35`, `arm64-v8a`, R8-shrunk release build).
+          **LinkDrop v1.2.1** — hotfix for R8 shrinking breaking native engine init (`yt-dlp: null; FFmpeg: o3.e; aria2c: o3.e`).
 
-          ### What's New in v1.2.0
-          - **Minimalist Monochrome UI**: Pure `#000000` OLED black & crisp `#FFFFFF` light themes, hairline dividers, zero card clutter, and tabular numbers (plus System & Material You Dynamic options in Settings).
-          - **R8-Shrunk Release APK**: Dramatically smaller download (~half the size of v1.1.0 debug) with full ProGuard rules for `youtubedl-android`, `NewPipeExtractor`, Room, OkHttp, Coil 3, and Kotlinx Serialization.
-          - **Playlist Selection Sheet**: Share a YouTube playlist or SoundCloud set to pick individual tracks (`All` / `None`), pick quality, and batch enqueue.
-          - **Subtitles & Trim Range**: Collapsible drawer inside the Share Sheet for `--embed-subs` (EN) and `--download-sections` start/end clips.
-          - **Smart Folders**: Automatically saves videos to `Movies/LinkDrop/` and audio to `Music/LinkDrop/` (shows straight in Samsung Gallery & Samsung Music). Toggle back to `Downloads/LinkDrop/` anytime in Settings.
-          - **In-App Update Checker**: Privacy-friendly GitHub Releases version check with one-tap download link.
-          - **GPL-3.0 License**: Added official `LICENSE` file for full open-source compliance.
+          ### Fixed
+          - Added R8 keep rules for `com.yausername.**` and `org.apache.commons.**` so `commons-compress` (`ExtraFieldUtils`) can extract bundled `yt-dlp`, `FFmpeg`, and `aria2c` archives in release builds.
+          - Keeps the full ~64 MB R8-shrunk APK size, minimalist monochrome UI, playlists, trim/subtitles, smart folders, and update checker from `v1.2.0`.
           EOF
           echo "" >> release-notes.md
           echo "**SHA-256**: \`$SHA256\`" >> release-notes.md

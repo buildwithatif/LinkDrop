@@ -1,7 +1,6 @@
-# youtubedl-android (yt-dlp, FFmpeg, aria2c)
--keep class com.yausername.youtubedl_android.** { *; }
--keep class com.yausername.ffmpeg.** { *; }
--keep class com.yausername.aria2c.** { *; }
+# youtubedl-android (yt-dlp, FFmpeg, aria2c, common + commons-compress zip extraction via reflection)
+-keep class com.yausername.** { *; }
+-keep class org.apache.commons.** { *; }
 -keep class com.fasterxml.jackson.** { *; }
 
 # NewPipeExtractor + Rhino + Protobuf + Jsoup + Nanojson
