@@ -138,7 +138,7 @@ class DownloadNotificationHelper(private val context: Context) {
         }
     }
 
-    fun notifyCompleted(item: DownloadItem) {
+    fun notifyCompleted(item: DownloadItem, folderLabel: String? = null) {
         val openIntent = PendingIntent.getActivity(
             context,
             item.id.toInt(),
@@ -149,7 +149,7 @@ class DownloadNotificationHelper(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val folder = when {
+        val folder = folderLabel ?: when {
             item.filePath?.contains("/Music/") == true -> "Music/LinkDrop"
             item.filePath?.contains("/Movies/") == true -> "Movies/LinkDrop"
             else -> "Downloads/LinkDrop"

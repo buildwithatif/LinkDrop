@@ -67,7 +67,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$GITHUB_REF" != refs/tags/* ]]; then
-            TAG="v1.2.1"
+            TAG="v1.2.2"
           fi
           OUT="LinkDrop-${TAG}-arm64-v8a-release.apk"
           cp app/build/outputs/apk/release/app-release.apk "$OUT"
@@ -92,11 +92,13 @@ jobs:
           SHA256: ${{ steps.apk.outputs.sha256 }}
         run: |
           cat <<'EOF' > release-notes.md
-          **LinkDrop v1.2.1** — hotfix for R8 shrinking breaking native engine init (`yt-dlp: null; FFmpeg: o3.e; aria2c: o3.e`).
+          **LinkDrop v1.2.2** — fixes Android 11–16 Scoped Storage save error for both YouTube & Instagram + premium obsidian app icon.
 
-          ### Fixed
-          - Added R8 keep rules for `com.yausername.**` and `org.apache.commons.**` so `commons-compress` (`ExtraFieldUtils`) can extract bundled `yt-dlp`, `FFmpeg`, and `aria2c` archives in release builds.
-          - Keeps the full ~64 MB R8-shrunk APK size, minimalist monochrome UI, playlists, trim/subtitles, smart folders, and update checker from `v1.2.0`.
+          ### Fixed & Improved
+          - **Scoped Storage Fix (`[Errno 1] Operation not permitted`)**: Downloads now stage safely inside the app's private external folder (100% writable by native `yt-dlp`, `FFmpeg`, and `aria2c`) and publish into **MediaStore** (`Movies/LinkDrop`, `Music/LinkDrop`, or `Download/LinkDrop`) so Samsung Gallery & Samsung Music display files immediately.
+          - **Full `content://` URI Support**: Opening, sharing, and deleting completed items works seamlessly with MediaStore URIs and legacy file paths.
+          - **Staging Cleanup**: Temp staging directories are cleaned automatically on completion or cancel.
+          - **Premium Obsidian App Icon**: Sculpted dark satin gradient background with crisp geometric drop/link monogram, subtle inner halo ring, emerald accent dot, and matching Android 13–16 monochrome themed icon.
           EOF
           echo "" >> release-notes.md
           echo "**SHA-256**: \`$SHA256\`" >> release-notes.md

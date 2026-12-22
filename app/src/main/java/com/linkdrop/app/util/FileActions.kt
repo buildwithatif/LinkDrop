@@ -1,48 +1,131 @@
 package com.linkdrop.app.util
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.linkdrop.app.domain.model.MediaKind
 import java.io.File
 
 object FileActions {
-    fun getDownloadDirectory(
-        mediaKind: com.linkdrop.app.domain.model.MediaKind = com.linkdrop.app.domain.model.MediaKind.VIDEO,
-        useSmartFolders: Boolean = false
-    ): File {
-        val baseType = if (useSmartFolders) {
-            if (mediaKind == com.linkdrop.app.domain.model.MediaKind.AUDIO) {
-                Environment.DIRECTORY_MUSIC
-            } else {
-                Environment.DIRECTORY_MOVIES
-            }
-        } else {
-            Environment.DIRECTORY_DOWNLOADS
-        }
-        val dir = File(
-            Environment.getExternalStoragePublicDirectory(baseType),
-            "LinkDrop"
-        )
+
+    data class SavedMedia(
+        val uriOrPath: String,
+        val folderLabel: String,
+        val sizeBytes: Long
+    )
+
+    /**
+     * Always writable by native Python / yt-dlp / FFmpeg / aria2c on Android 10-16
+     * without hitting Scoped Storage EPERM errors.
+     */
+    fun getStagingDirectory(context: Context, downloadId: Long): File {
+        val base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.cacheDir
+        val dir = File(base, "staging/$downloadId")
         if (!dir.exists()) {
             dir.mkdirs()
         }
         return dir
     }
 
-    fun folderDisplayLabel(
-        mediaKind: com.linkdrop.app.domain.model.MediaKind,
-        useSmartFolders: Boolean
-    ): String {
+    fun cleanupStagingDirectory(context: Context, downloadId: Long) {
+        runCatching {
+            val base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.cacheDir
+            val dir = File(base, "staging/$downloadId")
+            if (dir.exists()) dir.deleteRecursively()
+        }
+    }
+
+    fun folderDisplayLabel(mediaKind: MediaKind, useSmartFolders: Boolean): String {
         return when {
             !useSmartFolders -> "Downloads/LinkDrop"
-            mediaKind == com.linkdrop.app.domain.model.MediaKind.AUDIO -> "Music/LinkDrop"
+            mediaKind == MediaKind.AUDIO -> "Music/LinkDrop"
             else -> "Movies/LinkDrop"
         }
+    }
+
+    /**
+     * Publishes a staged file into MediaStore so Samsung Gallery / Samsung Music / Files
+     * see it immediately under Movies/LinkDrop, Music/LinkDrop, or Download/LinkDrop.
+     */
+    fun publishToMediaStore(
+        context: Context,
+        stagedFile: File,
+        mediaKind: MediaKind,
+        useSmartFolders: Boolean
+    ): SavedMedia {
+        val size = stagedFile.length()
+        val mime = guessMimeType(stagedFile.name)
+        val displayName = stagedFile.name
+        val folderLabel = folderDisplayLabel(mediaKind, useSmartFolders)
+        val relativePath = when {
+            !useSmartFolders -> "${Environment.DIRECTORY_DOWNLOADS}/LinkDrop"
+            mediaKind == MediaKind.AUDIO -> "${Environment.DIRECTORY_MUSIC}/LinkDrop"
+            else -> "${Environment.DIRECTORY_MOVIES}/LinkDrop"
+        }
+
+        val collection: Uri = when {
+            !useSmartFolders && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            mediaKind == MediaKind.AUDIO ->
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            else ->
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        }
+
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+        }
+
+        val insertedUri = runCatching { resolver.insert(collection, values) }.getOrNull()
+        if (insertedUri != null) {
+            val copyResult = runCatching {
+                resolver.openOutputStream(insertedUri)?.use { out ->
+                    stagedFile.inputStream().use { input ->
+                        input.copyTo(out, bufferSize = 64 * 1024)
+                    }
+                    out.flush()
+                } ?: throw IllegalStateException("MediaStore output stream was null")
+            }
+
+            if (copyResult.isSuccess) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val doneValues = ContentValues().apply {
+                        put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    }
+                    runCatching { resolver.update(insertedUri, doneValues, null, null) }
+                }
+                runCatching { stagedFile.delete() }
+                return SavedMedia(
+                    uriOrPath = insertedUri.toString(),
+                    folderLabel = folderLabel,
+                    sizeBytes = size
+                )
+            } else {
+                runCatching { resolver.delete(insertedUri, null, null) }
+            }
+        }
+
+        // Legacy fallback if MediaStore insert fails unexpectedly
+        scanMediaFile(context, stagedFile)
+        return SavedMedia(
+            uriOrPath = stagedFile.absolutePath,
+            folderLabel = "App Storage",
+            sizeBytes = size
+        )
     }
 
     fun scanMediaFile(context: Context, file: File) {
@@ -68,12 +151,21 @@ object FileActions {
         }
     }
 
-    private fun getShareUri(context: Context, file: File): Uri {
-        return FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
+    private fun resolveUriAndMime(context: Context, pathOrUri: String): Pair<Uri, String>? {
+        return if (pathOrUri.startsWith("content://")) {
+            val uri = Uri.parse(pathOrUri)
+            val mime = context.contentResolver.getType(uri) ?: "*/*"
+            uri to mime
+        } else {
+            val file = File(pathOrUri)
+            if (!file.exists()) return null
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            uri to guessMimeType(file.name)
+        }
     }
 
     fun openFile(context: Context, path: String?) {
@@ -81,15 +173,15 @@ object FileActions {
             Toast.makeText(context, "File not found", Toast.LENGTH_SHORT).show()
             return
         }
-        val file = File(path)
-        if (!file.exists()) {
+        val resolved = runCatching { resolveUriAndMime(context, path) }.getOrNull()
+        if (resolved == null) {
             Toast.makeText(context, "File was moved or deleted", Toast.LENGTH_SHORT).show()
             return
         }
+        val (uri, mime) = resolved
         runCatching {
-            val uri = getShareUri(context, file)
             val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, guessMimeType(file.name))
+                setDataAndType(uri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -104,15 +196,15 @@ object FileActions {
             Toast.makeText(context, "File not found", Toast.LENGTH_SHORT).show()
             return
         }
-        val file = File(path)
-        if (!file.exists()) {
+        val resolved = runCatching { resolveUriAndMime(context, path) }.getOrNull()
+        if (resolved == null) {
             Toast.makeText(context, "File was moved or deleted", Toast.LENGTH_SHORT).show()
             return
         }
+        val (uri, mime) = resolved
         runCatching {
-            val uri = getShareUri(context, file)
             val intent = Intent(Intent.ACTION_SEND).apply {
-                type = guessMimeType(file.name)
+                type = mime
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
@@ -126,11 +218,15 @@ object FileActions {
         }
     }
 
-    fun deleteFileQuietly(path: String?): Boolean {
+    fun deleteFileQuietly(context: Context, path: String?): Boolean {
         if (path.isNullOrBlank()) return false
         return runCatching {
-            val file = File(path)
-            if (file.exists()) file.delete() else true
+            if (path.startsWith("content://")) {
+                context.contentResolver.delete(Uri.parse(path), null, null) > 0
+            } else {
+                val file = File(path)
+                if (file.exists()) file.delete() else true
+            }
         }.getOrDefault(false)
     }
 }

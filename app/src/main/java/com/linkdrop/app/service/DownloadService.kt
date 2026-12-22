@@ -164,13 +164,13 @@ class DownloadService : Service() {
         includePlaylists: Boolean,
         smartFolders: Boolean
     ) {
-        val outputDir = FileActions.getDownloadDirectory(item.mediaKind, smartFolders)
+        val stagingDir = FileActions.getStagingDirectory(applicationContext, item.id)
         val startTime = System.currentTimeMillis() - 1000L
 
         // 1. Try fast zero-Python direct OkHttp download first whenever available
         if (item.useDirectStream && !item.directDownloadUrl.isNullOrBlank()) {
             val directError = runCatching {
-                executeDirectOkHttpDownload(item, outputDir)
+                executeDirectOkHttpDownload(item, stagingDir, smartFolders)
                 return
             }.exceptionOrNull()
 
@@ -189,7 +189,7 @@ class DownloadService : Service() {
 
         // 3. Execute yt-dlp with automatic aria2c->native and outdated-engine->update+retry fallbacks
         val firstAttempt = runCatching {
-            executeYtDlpDownload(item, outputDir, useAria2c = turboAria2c, concurrentFragments = concurrentFragments, includePlaylists = includePlaylists, startTimeMs = startTime)
+            executeYtDlpDownload(item, stagingDir, smartFolders, useAria2c = turboAria2c, concurrentFragments = concurrentFragments, includePlaylists = includePlaylists, startTimeMs = startTime)
         }
         if (firstAttempt.isSuccess || canceledIds.contains(item.id) || pausedIds.contains(item.id)) return
 
@@ -200,7 +200,7 @@ class DownloadService : Service() {
         if (turboAria2c) {
             Log.w(TAG, "aria2c failed for ${item.id}, retrying with native yt-dlp -N $concurrentFragments")
             val nativeRetry = runCatching {
-                executeYtDlpDownload(item, outputDir, useAria2c = false, concurrentFragments = concurrentFragments, includePlaylists = includePlaylists, startTimeMs = System.currentTimeMillis() - 1000L)
+                executeYtDlpDownload(item, stagingDir, smartFolders, useAria2c = false, concurrentFragments = concurrentFragments, includePlaylists = includePlaylists, startTimeMs = System.currentTimeMillis() - 1000L)
             }
             if (nativeRetry.isSuccess || canceledIds.contains(item.id) || pausedIds.contains(item.id)) return
             val retryMsg = nativeRetry.exceptionOrNull()?.message.orEmpty()
@@ -223,7 +223,7 @@ class DownloadService : Service() {
             notificationHelper.notifyItemProgress(item.copy(status = DownloadStatus.FETCHING))
             val updateOk = app.updateYoutubeDlNow(silent = false).isSuccess
             if (updateOk && !canceledIds.contains(item.id) && !pausedIds.contains(item.id)) {
-                executeYtDlpDownload(item, outputDir, useAria2c = false, concurrentFragments = concurrentFragments, includePlaylists = includePlaylists, startTimeMs = System.currentTimeMillis() - 1000L)
+                executeYtDlpDownload(item, stagingDir, smartFolders, useAria2c = false, concurrentFragments = concurrentFragments, includePlaylists = includePlaylists, startTimeMs = System.currentTimeMillis() - 1000L)
                 return
             }
         }
@@ -231,7 +231,7 @@ class DownloadService : Service() {
         throw firstErr ?: IllegalStateException("Download failed")
     }
 
-    private suspend fun executeDirectOkHttpDownload(item: DownloadItem, outputDir: File) {
+    private suspend fun executeDirectOkHttpDownload(item: DownloadItem, outputDir: File, smartFolders: Boolean) {
         val targetUrl = item.directDownloadUrl ?: throw IllegalStateException("Missing direct URL")
         val safeTitle = UrlParser.sanitizeFileName(item.title, 80)
         val outFile = File(outputDir, "$safeTitle.${item.formatExtension}")
@@ -318,13 +318,14 @@ class DownloadService : Service() {
                 throw IllegalStateException("Direct stream returned an empty file")
             }
 
-            completeItem(item, outFile)
+            completeItem(item, outFile, smartFolders)
         }
     }
 
     private suspend fun executeYtDlpDownload(
         item: DownloadItem,
         outputDir: File,
+        smartFolders: Boolean,
         useAria2c: Boolean,
         concurrentFragments: Int,
         includePlaylists: Boolean,
@@ -468,24 +469,30 @@ class DownloadService : Service() {
 
         val resolvedFile = findDownloadedFile(outputDir, item.formatExtension, startTimeMs)
         if (resolvedFile != null) {
-            completeItem(item, resolvedFile)
+            completeItem(item, resolvedFile, smartFolders)
         } else {
             throw IllegalStateException("Download completed but output file could not be located.")
         }
     }
 
-    private suspend fun completeItem(item: DownloadItem, file: File) {
-        val size = file.length()
-        FileActions.scanMediaFile(applicationContext, file)
-        app.downloadRepository.markCompleted(item.id, file.absolutePath, size)
+    private suspend fun completeItem(item: DownloadItem, file: File, smartFolders: Boolean) {
+        val saved = FileActions.publishToMediaStore(
+            context = applicationContext,
+            stagedFile = file,
+            mediaKind = item.mediaKind,
+            useSmartFolders = smartFolders
+        )
+        FileActions.cleanupStagingDirectory(applicationContext, item.id)
+        app.downloadRepository.markCompleted(item.id, saved.uriOrPath, saved.sizeBytes)
         notificationHelper.notifyCompleted(
             item.copy(
                 status = DownloadStatus.COMPLETED,
                 progress = 1f,
-                filePath = file.absolutePath,
-                totalBytes = size,
-                downloadedBytes = size
-            )
+                filePath = saved.uriOrPath,
+                totalBytes = saved.sizeBytes,
+                downloadedBytes = saved.sizeBytes
+            ),
+            folderLabel = saved.folderLabel
         )
     }
 
@@ -529,6 +536,7 @@ class DownloadService : Service() {
         activeJobs[id]?.cancel()
         notificationHelper.cancelNotification(id)
         serviceScope.launch {
+            FileActions.cleanupStagingDirectory(applicationContext, id)
             app.downloadRepository.updateStatus(id, DownloadStatus.CANCELED)
         }
     }

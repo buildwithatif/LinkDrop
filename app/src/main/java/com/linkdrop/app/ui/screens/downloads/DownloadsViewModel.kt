@@ -65,7 +65,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     fun delete(item: DownloadItem) {
         viewModelScope.launch {
             if (item.status == DownloadStatus.COMPLETED) {
-                FileActions.deleteFileQuietly(item.filePath)
+                FileActions.deleteFileQuietly(app, item.filePath)
             }
             app.downloadRepository.deleteById(item.id)
         }
