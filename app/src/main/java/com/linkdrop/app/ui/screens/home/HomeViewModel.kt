@@ -4,10 +4,15 @@ import android.app.Application
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.linkdrop.app.EngineUpdateState
 import com.linkdrop.app.LinkDropApplication
+import com.linkdrop.app.domain.model.DefaultVideoQuality
 import com.linkdrop.app.domain.model.DownloadItem
+import com.linkdrop.app.domain.model.DownloadStatus
 import com.linkdrop.app.domain.model.MediaFormatOption
+import com.linkdrop.app.domain.model.MediaKind
 import com.linkdrop.app.domain.model.MediaMetadata
+import com.linkdrop.app.domain.model.SourcePlatform
 import com.linkdrop.app.domain.model.UserPreferences
 import com.linkdrop.app.service.DownloadService
 import com.linkdrop.app.ui.components.SheetUiState
@@ -25,12 +30,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LinkDropApplication
 
     val recentDownloads: StateFlow<List<DownloadItem>> = app.downloadRepository
-        .recentDownloads(3)
+        .recentDownloads(5)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val preferences: StateFlow<UserPreferences> = app.settingsDataStore
         .preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences())
+
+    val engineUpdateState: StateFlow<EngineUpdateState> = app.engineUpdateState
 
     private val _urlInput = MutableStateFlow("")
     val urlInput: StateFlow<String> = _urlInput.asStateFlow()
@@ -75,17 +82,66 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
         _urlInput.value = cleaned
         _isSheetVisible.value = true
-        _sheetState.value = SheetUiState.Loading(cleaned)
+        _sheetState.value = SheetUiState.Loading(cleaned, "Starting…")
         fetchJob?.cancel()
         fetchJob = viewModelScope.launch {
-            val result = app.extractorRouter.resolve(cleaned)
+            val result = app.extractorRouter.resolve(cleaned) { step ->
+                if (_sheetState.value is SheetUiState.Loading) {
+                    _sheetState.value = SheetUiState.Loading(cleaned, step)
+                }
+            }
             result.onSuccess { meta ->
                 _sheetState.value = SheetUiState.Ready(meta)
             }.onFailure { err ->
+                val rawErr = err.message.orEmpty()
                 _sheetState.value = SheetUiState.Error(
                     url = cleaned,
-                    message = Formatters.humanReadableError(err.message)
+                    message = Formatters.humanReadableError(rawErr),
+                    rawLog = rawErr,
+                    showUpdateEngine = Formatters.isOutdatedEngineError(rawErr),
+                    showCobaltHint = Formatters.isInstagramLoginWall(rawErr)
                 )
+            }
+        }
+    }
+
+    fun quickDownload(url: String) {
+        fetchJob?.cancel()
+        viewModelScope.launch {
+            val prefs = app.settingsDataStore.current()
+            val quality = prefs.defaultVideoQuality
+            val platform = SourcePlatform.fromUrl(url)
+            val selector = when (quality) {
+                DefaultVideoQuality.Q_360P -> "bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/best[height<=360]/best"
+                DefaultVideoQuality.Q_480P -> "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480]/best"
+                DefaultVideoQuality.Q_720P -> "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720]/best"
+                DefaultVideoQuality.Q_1080P -> "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080]/best"
+                DefaultVideoQuality.Q_BEST -> "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
+            }
+            val item = DownloadItem(
+                sourceUrl = url,
+                title = "${platform.displayName} Video",
+                platform = platform,
+                formatLabel = quality.label,
+                formatExtension = "mp4",
+                mediaKind = MediaKind.VIDEO,
+                ytDlpFormatSelector = selector,
+                status = DownloadStatus.QUEUED
+            )
+            val id = app.downloadRepository.enqueueQuick(item)
+            DownloadService.enqueue(app, id)
+            Toast.makeText(app, "Started ${quality.label} MP4", Toast.LENGTH_SHORT).show()
+            dismissSheet()
+        }
+    }
+
+    fun updateEngineFromSheet() {
+        viewModelScope.launch {
+            val res = app.updateYoutubeDlNow(silent = false)
+            res.onSuccess { msg ->
+                Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(app, err.localizedMessage ?: "Update failed", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -106,7 +162,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val id = app.downloadRepository.enqueue(metadata, option)
             DownloadService.enqueue(app, id)
-            Toast.makeText(app, "Downloading ${option.label}...", Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, "Downloading ${option.label}", Toast.LENGTH_SHORT).show()
             dismissSheet()
         }
     }

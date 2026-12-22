@@ -20,6 +20,7 @@ data class DownloadItem(
     val etaSeconds: Long = -1L,
     val filePath: String? = null,
     val errorMessage: String? = null,
+    val rawErrorLog: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

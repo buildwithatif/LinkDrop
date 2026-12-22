@@ -14,13 +14,28 @@ import com.linkdrop.app.domain.extractor.OkHttpNewPipeDownloader
 import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.localization.Localization
 import java.util.Locale
+
+sealed interface EngineUpdateState {
+    data object Idle : EngineUpdateState
+    data object Checking : EngineUpdateState
+    data class Updated(val version: String, val message: String) : EngineUpdateState
+    data class Error(val message: String) : EngineUpdateState
+}
 
 class LinkDropApplication : Application(), SingletonImageLoader.Factory {
 
@@ -31,6 +46,12 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
     val settingsDataStore by lazy { SettingsDataStore(this) }
     val downloadRepository by lazy { DownloadRepository(database.downloadDao()) }
     val extractorRouter by lazy { MediaExtractorRouter(this, settingsDataStore) }
+
+    private val initDeferred = CompletableDeferred<Boolean>()
+    private val updateMutex = Mutex()
+
+    private val _engineUpdateState = MutableStateFlow<EngineUpdateState>(EngineUpdateState.Idle)
+    val engineUpdateState: StateFlow<EngineUpdateState> = _engineUpdateState.asStateFlow()
 
     @Volatile
     var isYoutubeDlReady: Boolean = false
@@ -48,6 +69,11 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
         }
     }
 
+    suspend fun awaitYoutubeDlReady(timeoutMs: Long = 15_000L): Boolean {
+        if (isYoutubeDlReady) return true
+        return withTimeoutOrNull(timeoutMs) { initDeferred.await() } ?: false
+    }
+
     private fun initNewPipeSafely() {
         runCatching {
             val loc = Localization.fromLocale(Locale.getDefault())
@@ -59,15 +85,16 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
 
     private suspend fun initNativeEnginesSafely() {
         val errors = mutableListOf<String>()
+        var ytdlpOk = false
+
         runCatching {
             YoutubeDL.getInstance().init(this)
+            ytdlpOk = true
             isYoutubeDlReady = true
             val version = runCatching { YoutubeDL.getInstance().version(this) }.getOrNull()
             if (!version.isNullOrBlank()) {
                 val prefs = settingsDataStore.current()
-                if (prefs.ytDlpVersion == "Bundled") {
-                    settingsDataStore.setYtDlpVersionInfo(version, prefs.ytDlpLastUpdated)
-                }
+                settingsDataStore.setYtDlpVersionInfo(version, prefs.ytDlpLastUpdated)
             }
         }.onFailure { err ->
             Log.e(TAG, "YoutubeDL init failed", err)
@@ -90,6 +117,65 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
 
         if (errors.isNotEmpty()) {
             engineInitError = errors.joinToString("; ")
+        }
+        initDeferred.complete(ytdlpOk)
+
+        // Silently auto-update bundled outdated yt-dlp (e.g. 2025.11.12) in background
+        if (ytdlpOk) {
+            runCatching { autoUpdateYtDlpIfStale() }
+        }
+    }
+
+    private suspend fun autoUpdateYtDlpIfStale() {
+        val prefs = settingsDataStore.current()
+        if (!prefs.autoUpdateYtDlp) return
+        val now = System.currentTimeMillis()
+        val ageMs = now - prefs.ytDlpLastUpdated
+        val looksOldBundled = prefs.ytDlpVersion.startsWith("2025.") ||
+            prefs.ytDlpVersion.startsWith("2024.") ||
+            prefs.ytDlpVersion == "Bundled"
+        val staleThresholdMs = 24L * 60L * 60L * 1000L
+        if (looksOldBundled || ageMs > staleThresholdMs) {
+            updateYoutubeDlNow(silent = true)
+        }
+    }
+
+    suspend fun updateYoutubeDlNow(silent: Boolean = false): Result<String> = updateMutex.withLock {
+        val ready = awaitYoutubeDlReady()
+        if (!ready) {
+            val msg = engineInitError ?: "yt-dlp engine failed to initialize"
+            if (!silent) _engineUpdateState.value = EngineUpdateState.Error(msg)
+            return@withLock Result.failure(IllegalStateException(msg))
+        }
+
+        _engineUpdateState.value = EngineUpdateState.Checking
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val status = YoutubeDL.getInstance().updateYoutubeDL(
+                    this@LinkDropApplication,
+                    YoutubeDL.UpdateChannel.NIGHTLY
+                )
+                val version = runCatching {
+                    YoutubeDL.getInstance().version(this@LinkDropApplication)
+                }.getOrNull().orEmpty()
+                status to version
+            }
+        }
+
+        return@withLock result.mapCatching { (status, version) ->
+            val displayVersion = version.ifBlank { "NIGHTLY" }
+            settingsDataStore.setYtDlpVersionInfo(displayVersion, System.currentTimeMillis())
+            val msg = when (status) {
+                YoutubeDL.UpdateStatus.DONE -> "Updated yt-dlp to $displayVersion"
+                YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "Up to date ($displayVersion)"
+                else -> "Engine ready ($displayVersion)"
+            }
+            _engineUpdateState.value = EngineUpdateState.Updated(displayVersion, msg)
+            msg
+        }.onFailure { err ->
+            val msg = err.localizedMessage ?: "Failed to update yt-dlp"
+            _engineUpdateState.value = EngineUpdateState.Error(msg)
+            Log.e(TAG, "yt-dlp update failed", err)
         }
     }
 

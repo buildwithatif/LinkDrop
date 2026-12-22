@@ -1,11 +1,18 @@
 package com.linkdrop.app.domain.model
 
+enum class AppThemeMode(val label: String) {
+    OLED_DARK("OLED Dark"),
+    LIGHT("Light"),
+    SYSTEM("System"),
+    MATERIAL_YOU("Material You")
+}
+
 enum class DefaultVideoQuality(val label: String, val maxHeight: Int?) {
     Q_360P("360p", 360),
     Q_480P("480p", 480),
     Q_720P("720p", 720),
     Q_1080P("1080p", 1080),
-    Q_BEST("1440p/4K Best", null);
+    Q_BEST("1440p/4K", null);
 
     val cobaltQuality: String
         get() = when (this) {
@@ -23,11 +30,14 @@ enum class DefaultAudioFormat(val label: String, val ext: String) {
 }
 
 data class UserPreferences(
+    val themeMode: AppThemeMode = AppThemeMode.OLED_DARK,
     val defaultVideoQuality: DefaultVideoQuality = DefaultVideoQuality.Q_1080P,
     val defaultAudioFormat: DefaultAudioFormat = DefaultAudioFormat.MP3_320,
     val fastDownloadEnabled: Boolean = false,
     val autoDownloadMode: Boolean = false,
-    val turboAria2cEnabled: Boolean = true,
+    val autoUpdateYtDlp: Boolean = true,
+    val turboAria2cEnabled: Boolean = false,
+    val concurrentFragments: Int = 8,
     val maxConcurrentDownloads: Int = 2,
     val includePlaylists: Boolean = false,
     val cobaltApiUrl: String = "",

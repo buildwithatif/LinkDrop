@@ -1,94 +1,151 @@
 package com.linkdrop.app.domain.extractor
 
 import android.content.Context
+import com.linkdrop.app.LinkDropApplication
 import com.linkdrop.app.data.preferences.SettingsDataStore
 import com.linkdrop.app.domain.model.MediaMetadata
 import com.linkdrop.app.domain.model.SourcePlatform
 import com.linkdrop.app.util.UrlParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MediaExtractorRouter(
     private val context: Context,
     private val settingsDataStore: SettingsDataStore,
     private val newPipeClient: NewPipeExtractorClient = NewPipeExtractorClient(),
-    private val ytDlpClient: YtDlpExtractorClient = YtDlpExtractorClient(),
+    private val ytDlpClient: YtDlpExtractorClient = YtDlpExtractorClient(context.applicationContext as? LinkDropApplication),
     private val cobaltClient: CobaltFallbackClient = CobaltFallbackClient(),
     private val publicWebClient: PublicWebExtractorClient = PublicWebExtractorClient(),
     private val webViewSniffer: WebViewStreamSniffer = WebViewStreamSniffer(context)
 ) {
 
-    suspend fun resolve(rawSharedText: String): Result<MediaMetadata> = withContext(Dispatchers.IO) {
-        val cleanedUrl = UrlParser.extractFirstUrl(rawSharedText)
+    suspend fun resolve(
+        rawSharedText: String,
+        onStatus: (String) -> Unit = {}
+    ): Result<MediaMetadata> = withContext(Dispatchers.IO) {
+        val initialUrl = UrlParser.extractFirstUrl(rawSharedText)
             ?: return@withContext Result.failure(IllegalArgumentException("No valid http/https URL found in text."))
 
-        val platform = SourcePlatform.fromUrl(cleanedUrl)
+        onStatus("Cleaning link…")
+        val resolvedUrl = UrlParser.stripTrackingParams(publicWebClient.resolveRedirects(initialUrl))
+        val platform = SourcePlatform.fromUrl(resolvedUrl)
         val prefs = settingsDataStore.current()
 
         // Direct media URL shortcut
         if (platform == SourcePlatform.DIRECT) {
-            publicWebClient.extract(cleanedUrl, platform)?.let {
+            onStatus("Direct media detected…")
+            publicWebClient.extract(resolvedUrl, platform)?.let {
                 return@withContext Result.success(it)
             }
         }
 
         // Tier 1: Fast-Path (YouTube / SoundCloud) via NewPipeExtractor (<1s)
         if (newPipeClient.canHandle(platform)) {
-            val fastResult = runCatching {
-                newPipeClient.extract(cleanedUrl, platform)
-            }.getOrNull()
+            onStatus("Fast-path (${platform.displayName})…")
+            val fastResult = withTimeoutOrNull(8_000L) {
+                runCatching { newPipeClient.extract(resolvedUrl, platform) }.getOrNull()
+            }
             if (fastResult != null && fastResult.formats.isNotEmpty()) {
                 return@withContext Result.success(fastResult)
             }
         }
 
-        // Tier 2: Universal Path via yt-dlp
-        val ytDlpError: Throwable? = runCatching {
-            ytDlpClient.extract(
-                url = cleanedUrl,
-                platform = platform,
-                includePlaylists = prefs.includePlaylists
-            )
-        }.onSuccess { metadata ->
-            if (metadata.formats.isNotEmpty()) {
-                return@withContext Result.success(metadata)
-            }
-        }.exceptionOrNull()
+        // Instagram fast path: race public /embed/captioned/ against Cobalt (if configured) BEFORE heavy yt-dlp
+        if (platform == SourcePlatform.INSTAGRAM) {
+            onStatus("Trying Instagram embed…")
+            val igFast = coroutineScope {
+                val embedJob = async {
+                    withTimeoutOrNull(5_000L) {
+                        runCatching { publicWebClient.extractInstagramEmbed(resolvedUrl) }.getOrNull()
+                    }
+                }
+                val cobaltJob = if (prefs.cobaltApiUrl.isNotBlank()) {
+                    async {
+                        withTimeoutOrNull(6_000L) {
+                            runCatching {
+                                cobaltClient.extract(
+                                    targetUrl = resolvedUrl,
+                                    platform = platform,
+                                    apiBaseUrl = prefs.cobaltApiUrl,
+                                    apiKey = prefs.cobaltApiKey,
+                                    preferredQuality = prefs.defaultVideoQuality.cobaltQuality
+                                )
+                            }.getOrNull()
+                        }
+                    }
+                } else null
 
-        // Tier 3a: Optional user-configured Cobalt API fallback
-        if (prefs.cobaltApiUrl.isNotBlank()) {
-            val cobaltResult = runCatching {
-                cobaltClient.extract(
-                    targetUrl = cleanedUrl,
+                embedJob.await() ?: cobaltJob?.await()
+            }
+            if (igFast != null) {
+                return@withContext Result.success(igFast)
+            }
+        }
+
+        // Tier 2: Universal Path via yt-dlp (capped at 12s so Share Sheet never hangs indefinitely)
+        onStatus("Querying yt-dlp…")
+        var ytDlpError: Throwable? = null
+        val ytDlpResult = withTimeoutOrNull(12_000L) {
+            runCatching {
+                ytDlpClient.extract(
+                    url = resolvedUrl,
                     platform = platform,
-                    apiBaseUrl = prefs.cobaltApiUrl,
-                    apiKey = prefs.cobaltApiKey,
-                    preferredQuality = prefs.defaultVideoQuality.cobaltQuality
+                    includePlaylists = prefs.includePlaylists
                 )
-            }.getOrNull()
+            }.onFailure { ytDlpError = it }.getOrNull()
+        }
+        if (ytDlpResult != null && ytDlpResult.formats.isNotEmpty()) {
+            return@withContext Result.success(ytDlpResult)
+        }
+
+        // Tier 3a: Optional user-configured Cobalt API fallback (non-IG or if IG fast path timed out)
+        if (prefs.cobaltApiUrl.isNotBlank()) {
+            onStatus("Trying Cobalt fallback…")
+            val cobaltResult = withTimeoutOrNull(7_000L) {
+                runCatching {
+                    cobaltClient.extract(
+                        targetUrl = resolvedUrl,
+                        platform = platform,
+                        apiBaseUrl = prefs.cobaltApiUrl,
+                        apiKey = prefs.cobaltApiKey,
+                        preferredQuality = prefs.defaultVideoQuality.cobaltQuality
+                    )
+                }.getOrNull()
+            }
             if (cobaltResult != null) {
                 return@withContext Result.success(cobaltResult)
             }
         }
 
         // Tier 3b: Lightweight OkHttp Open Graph / embed extractor
-        val ogResult = runCatching {
-            publicWebClient.extract(cleanedUrl, platform)
-        }.getOrNull()
-        if (ogResult != null) {
-            return@withContext Result.success(ogResult)
+        if (platform != SourcePlatform.INSTAGRAM) {
+            onStatus("Checking public embed…")
+            val ogResult = withTimeoutOrNull(5_000L) {
+                runCatching { publicWebClient.extract(resolvedUrl, platform) }.getOrNull()
+            }
+            if (ogResult != null) {
+                return@withContext Result.success(ogResult)
+            }
         }
 
-        // Tier 3c: Short-lived invisible WebView network-request interceptor (6s timeout)
+        // Tier 3c: Short-lived invisible WebView network-request interceptor (3.5s, instant login-abort)
+        onStatus("Scanning public stream…")
         val sniffResult = runCatching {
-            webViewSniffer.sniff(cleanedUrl, platform)
+            webViewSniffer.sniff(resolvedUrl, platform)
         }.getOrNull()
         if (sniffResult != null) {
             return@withContext Result.success(sniffResult)
         }
 
         Result.failure(
-            ytDlpError ?: IllegalStateException("Could not find a public downloadable stream for this link.")
+            ytDlpError ?: if (platform == SourcePlatform.INSTAGRAM) {
+                IllegalStateException("ERROR: [Instagram] empty media response — login required for this Reel.")
+            } else {
+                IllegalStateException("Could not find a public downloadable stream for this link.")
+            }
         )
     }
 }

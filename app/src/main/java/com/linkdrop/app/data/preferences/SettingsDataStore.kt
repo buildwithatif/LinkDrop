@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.linkdrop.app.domain.model.AppThemeMode
 import com.linkdrop.app.domain.model.DefaultAudioFormat
 import com.linkdrop.app.domain.model.DefaultVideoQuality
 import com.linkdrop.app.domain.model.UserPreferences
@@ -24,11 +25,14 @@ private val Context.linkDropDataStore: DataStore<Preferences> by preferencesData
 class SettingsDataStore(private val context: Context) {
 
     private object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
         val DEFAULT_VIDEO_QUALITY = stringPreferencesKey("default_video_quality")
         val DEFAULT_AUDIO_FORMAT = stringPreferencesKey("default_audio_format")
         val FAST_DOWNLOAD_ENABLED = booleanPreferencesKey("fast_download_enabled")
         val AUTO_DOWNLOAD_MODE = booleanPreferencesKey("auto_download_mode")
+        val AUTO_UPDATE_YTDLP = booleanPreferencesKey("auto_update_ytdlp")
         val TURBO_ARIA2C_ENABLED = booleanPreferencesKey("turbo_aria2c_enabled")
+        val CONCURRENT_FRAGMENTS = intPreferencesKey("concurrent_fragments")
         val MAX_CONCURRENT_DOWNLOADS = intPreferencesKey("max_concurrent_downloads")
         val INCLUDE_PLAYLISTS = booleanPreferencesKey("include_playlists")
         val COBALT_API_URL = stringPreferencesKey("cobalt_api_url")
@@ -43,6 +47,9 @@ class SettingsDataStore(private val context: Context) {
         }
         .map { prefs ->
             UserPreferences(
+                themeMode = prefs[Keys.THEME_MODE]
+                    ?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
+                    ?: AppThemeMode.OLED_DARK,
                 defaultVideoQuality = prefs[Keys.DEFAULT_VIDEO_QUALITY]
                     ?.let { runCatching { DefaultVideoQuality.valueOf(it) }.getOrNull() }
                     ?: DefaultVideoQuality.Q_1080P,
@@ -51,7 +58,9 @@ class SettingsDataStore(private val context: Context) {
                     ?: DefaultAudioFormat.MP3_320,
                 fastDownloadEnabled = prefs[Keys.FAST_DOWNLOAD_ENABLED] ?: false,
                 autoDownloadMode = prefs[Keys.AUTO_DOWNLOAD_MODE] ?: false,
-                turboAria2cEnabled = prefs[Keys.TURBO_ARIA2C_ENABLED] ?: true,
+                autoUpdateYtDlp = prefs[Keys.AUTO_UPDATE_YTDLP] ?: true,
+                turboAria2cEnabled = prefs[Keys.TURBO_ARIA2C_ENABLED] ?: false,
+                concurrentFragments = (prefs[Keys.CONCURRENT_FRAGMENTS] ?: 8).coerceIn(1, 16),
                 maxConcurrentDownloads = (prefs[Keys.MAX_CONCURRENT_DOWNLOADS] ?: 2).coerceIn(1, 4),
                 includePlaylists = prefs[Keys.INCLUDE_PLAYLISTS] ?: false,
                 cobaltApiUrl = prefs[Keys.COBALT_API_URL].orEmpty(),
@@ -62,6 +71,10 @@ class SettingsDataStore(private val context: Context) {
         }
 
     suspend fun current(): UserPreferences = preferencesFlow.first()
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.linkDropDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
 
     suspend fun setDefaultVideoQuality(quality: DefaultVideoQuality) {
         context.linkDropDataStore.edit { it[Keys.DEFAULT_VIDEO_QUALITY] = quality.name }
@@ -79,8 +92,16 @@ class SettingsDataStore(private val context: Context) {
         context.linkDropDataStore.edit { it[Keys.AUTO_DOWNLOAD_MODE] = enabled }
     }
 
+    suspend fun setAutoUpdateYtDlp(enabled: Boolean) {
+        context.linkDropDataStore.edit { it[Keys.AUTO_UPDATE_YTDLP] = enabled }
+    }
+
     suspend fun setTurboAria2cEnabled(enabled: Boolean) {
         context.linkDropDataStore.edit { it[Keys.TURBO_ARIA2C_ENABLED] = enabled }
+    }
+
+    suspend fun setConcurrentFragments(count: Int) {
+        context.linkDropDataStore.edit { it[Keys.CONCURRENT_FRAGMENTS] = count.coerceIn(1, 16) }
     }
 
     suspend fun setMaxConcurrentDownloads(count: Int) {

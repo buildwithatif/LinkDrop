@@ -1,5 +1,8 @@
 package com.linkdrop.app.ui.screens.settings
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,18 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Api
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -42,11 +36,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.linkdrop.app.EngineUpdateState
+import com.linkdrop.app.domain.model.AppThemeMode
 import com.linkdrop.app.domain.model.DefaultAudioFormat
 import com.linkdrop.app.domain.model.DefaultVideoQuality
+import com.linkdrop.app.ui.theme.TabularLabelStyle
 import com.linkdrop.app.util.Formatters
 import kotlin.math.roundToInt
 
@@ -57,8 +55,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val prefs by viewModel.preferences.collectAsState()
-    val isUpdating by viewModel.isUpdatingEngine.collectAsState()
-    val statusMsg by viewModel.engineStatusMessage.collectAsState()
+    val engineState by viewModel.engineUpdateState.collectAsState()
+    val isUpdating = engineState is EngineUpdateState.Checking
 
     var cobaltUrlDraft by remember { mutableStateOf(prefs.cobaltApiUrl) }
     var cobaltKeyDraft by remember { mutableStateOf(prefs.cobaltApiKey) }
@@ -74,246 +72,240 @@ fun SettingsScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item {
-            Column {
-                Text(
-                    text = "Settings",
-                    style = MaterialTheme.typography.headlineMedium
-                )
-                Text(
-                    text = "Zero-login, ad-free & local-only preferences",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.headlineMedium
+            )
         }
 
-        // yt-dlp Engine Update Card
+        // Engine Section
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
+            SettingsGroup(title = "ENGINE") {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SystemUpdateAlt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
                         Column(modifier = Modifier.weight(1f)) {
+                            Text("yt-dlp version", style = MaterialTheme.typography.labelLarge)
                             Text(
-                                text = "yt-dlp Engine",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "Version: ${prefs.ytDlpVersion} • Updated: ${Formatters.formatDate(prefs.ytDlpLastUpdated)}",
+                                text = "Last checked: ${Formatters.formatDate(prefs.ytDlpLastUpdated)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Text(
+                            text = prefs.ytDlpVersion,
+                            style = TabularLabelStyle,
+                            fontWeight = FontWeight.Bold,
+                            color = if (prefs.ytDlpVersion.startsWith("2025.") || prefs.ytDlpVersion == "Bundled")
+                                MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.primary
+                        )
                     }
 
-                    statusMsg?.let { msg ->
-                        Text(
-                            text = msg,
+                    when (val st = engineState) {
+                        is EngineUpdateState.Updated -> Text(
+                            text = st.message,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
+                        is EngineUpdateState.Error -> Text(
+                            text = st.message,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        else -> Unit
                     }
 
                     Button(
                         onClick = viewModel::updateYtDlpEngine,
                         enabled = !isUpdating,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp),
+                        shape = RoundedCornerShape(10.dp)
                     ) {
                         if (isUpdating) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Updating yt-dlp...")
+                            Text("Updating NIGHTLY…", style = MaterialTheme.typography.labelLarge)
                         } else {
-                            Text("Update yt-dlp Engine (NIGHTLY)")
+                            Text("Update yt-dlp Now", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsToggleRow(
+                    title = "Auto-update on launch",
+                    subtitle = "Silently refreshes yt-dlp nightly when older than 24h",
+                    checked = prefs.autoUpdateYtDlp,
+                    onCheckedChange = viewModel::setAutoUpdateYtDlp
+                )
             }
         }
 
-        // Default Quality Selectors
+        // Appearance Section
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
+            SettingsGroup(title = "APPEARANCE") {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Default Video Quality",
-                        style = MaterialTheme.typography.titleMedium
-                    )
+                    Text("Theme", style = MaterialTheme.typography.labelLarge)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AppThemeMode.entries.forEach { mode ->
+                            OptionPill(
+                                label = mode.label,
+                                selected = prefs.themeMode == mode,
+                                onClick = { viewModel.setThemeMode(mode) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Defaults Section
+        item {
+            SettingsGroup(title = "DEFAULTS") {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Video Quality", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         DefaultVideoQuality.entries.forEach { quality ->
-                            FilterChip(
+                            OptionPill(
+                                label = quality.label,
                                 selected = prefs.defaultVideoQuality == quality,
-                                onClick = { viewModel.setDefaultVideoQuality(quality) },
-                                label = { Text(quality.label) },
-                                leadingIcon = if (prefs.defaultVideoQuality == quality) {
-                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                } else null
+                                onClick = { viewModel.setDefaultVideoQuality(quality) }
                             )
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Default Audio Format",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text("Audio Format", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         DefaultAudioFormat.entries.forEach { format ->
-                            FilterChip(
+                            OptionPill(
+                                label = format.label,
                                 selected = prefs.defaultAudioFormat == format,
-                                onClick = { viewModel.setDefaultAudioFormat(format) },
-                                label = { Text(format.label) },
-                                leadingIcon = if (prefs.defaultAudioFormat == format) {
-                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                } else null
+                                onClick = { viewModel.setDefaultAudioFormat(format) }
                             )
                         }
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsToggleRow(
+                    title = "Auto-download on Share",
+                    subtitle = "Skip format picker and download ${prefs.defaultVideoQuality.label} immediately",
+                    checked = prefs.autoDownloadMode,
+                    onCheckedChange = viewModel::setAutoDownloadMode
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsToggleRow(
+                    title = "Allow Playlists",
+                    subtitle = "Off uses --no-playlist for single video links",
+                    checked = prefs.includePlaylists,
+                    onCheckedChange = viewModel::setIncludePlaylists
+                )
             }
         }
 
-        // Performance & Behavior Toggles
+        // Speed & Concurrency Section
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    ToggleRow(
-                        icon = Icons.Rounded.Speed,
-                        title = "Turbo Speed (aria2c multi-connection)",
-                        subtitle = "Uses 8 parallel connections (-x 8 -k 1M) for faster downloads",
-                        checked = prefs.turboAria2cEnabled,
-                        onCheckedChange = viewModel::setTurboAria2c
-                    )
-
-                    ToggleRow(
-                        icon = Icons.Rounded.Bolt,
-                        title = "Auto-Download Mode",
-                        subtitle = "Skip format sheet on Share and start immediately in ${prefs.defaultVideoQuality.label}",
-                        checked = prefs.autoDownloadMode,
-                        onCheckedChange = viewModel::setAutoDownloadMode
-                    )
-
-                    ToggleRow(
-                        icon = Icons.Rounded.SystemUpdateAlt,
-                        title = "Allow Playlists",
-                        subtitle = "When off, LinkDrop uses --no-playlist for single-video links",
-                        checked = prefs.includePlaylists,
-                        onCheckedChange = viewModel::setIncludePlaylists
-                    )
-
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Parallel Downloads",
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "${prefs.maxConcurrentDownloads}",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Slider(
-                            value = prefs.maxConcurrentDownloads.toFloat(),
-                            onValueChange = { viewModel.setMaxConcurrentDownloads(it.roundToInt()) },
-                            valueRange = 1f..4f,
-                            steps = 2
+            SettingsGroup(title = "SPEED & QUEUE") {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Concurrent fragments (-N)",
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${prefs.concurrentFragments}",
+                            style = TabularLabelStyle,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
+                    Slider(
+                        value = prefs.concurrentFragments.toFloat(),
+                        onValueChange = { viewModel.setConcurrentFragments(it.roundToInt()) },
+                        valueRange = 1f..16f,
+                        steps = 14
+                    )
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Parallel downloads",
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${prefs.maxConcurrentDownloads}",
+                            style = TabularLabelStyle,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = prefs.maxConcurrentDownloads.toFloat(),
+                        onValueChange = { viewModel.setMaxConcurrentDownloads(it.roundToInt()) },
+                        valueRange = 1f..4f,
+                        steps = 2
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsToggleRow(
+                    title = "External aria2c (experimental)",
+                    subtitle = "Off by default — native yt-dlp -N is more reliable on Android 15/16",
+                    checked = prefs.turboAria2cEnabled,
+                    onCheckedChange = viewModel::setTurboAria2c
+                )
             }
         }
 
-        // Optional Cobalt-compatible Fallback API
+        // Optional Cobalt Fallback API
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
+            SettingsGroup(title = "ADVANCED FALLBACK") {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Api,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Column {
-                            Text(
-                                text = "Advanced Fallback API (Cobalt-compatible)",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "Optional self-hosted endpoint used only if Tier 2 fails. Blank by default.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
+                    Text(
+                        text = "Optional Cobalt-compatible API endpoint used when Instagram or another site blocks anonymous requests. Blank by default.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(
                         value = cobaltUrlDraft,
                         onValueChange = { cobaltUrlDraft = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Fallback Cobalt API URL") },
-                        placeholder = { Text("https://your-cobalt-instance.example/") },
+                        label = { Text("Cobalt API URL") },
+                        placeholder = { Text("https://your-cobalt.example/") },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(10.dp)
                     )
-
                     OutlinedTextField(
                         value = cobaltKeyDraft,
                         onValueChange = { cobaltKeyDraft = it },
@@ -321,42 +313,73 @@ fun SettingsScreen(
                         label = { Text("API Key (optional)") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(10.dp)
                     )
-
                     OutlinedButton(
                         onClick = { viewModel.saveCobaltConfig(cobaltUrlDraft, cobaltKeyDraft) },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp),
+                        shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Save Fallback API Config")
+                        Text("Save Fallback Config", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
+        }
+
+        item {
+            Text(
+                text = "LinkDrop v1.1.0 • Ad-free • 100% zero-login",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun ToggleRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+private fun SettingsGroup(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 4.dp)
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (checked) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(text = title, style = MaterialTheme.typography.labelLarge)
             Text(
                 text = subtitle,
@@ -366,4 +389,30 @@ private fun ToggleRow(
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+@Composable
+private fun OptionPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer
+    else MaterialTheme.colorScheme.background
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary
+    else MaterialTheme.colorScheme.outlineVariant
+    val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+    else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        color = fg,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .border(1.dp, borderColor, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    )
 }

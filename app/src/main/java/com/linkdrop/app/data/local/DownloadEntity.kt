@@ -29,6 +29,7 @@ data class DownloadEntity(
     val etaSeconds: Long,
     val filePath: String?,
     val errorMessage: String?,
+    val rawErrorLog: String? = null,
     val createdAt: Long,
     val updatedAt: Long
 ) {
@@ -52,6 +53,7 @@ data class DownloadEntity(
         etaSeconds = etaSeconds,
         filePath = filePath,
         errorMessage = errorMessage,
+        rawErrorLog = rawErrorLog,
         createdAt = createdAt,
         updatedAt = updatedAt
     )
@@ -77,6 +79,7 @@ data class DownloadEntity(
             etaSeconds = item.etaSeconds,
             filePath = item.filePath,
             errorMessage = item.errorMessage,
+            rawErrorLog = item.rawErrorLog,
             createdAt = item.createdAt,
             updatedAt = item.updatedAt
         )

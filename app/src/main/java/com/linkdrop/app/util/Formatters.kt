@@ -56,28 +56,76 @@ object Formatters {
         return fmt.format(Date(millis))
     }
 
+    fun extractPrimaryErrorLine(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val lines = raw.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toList()
+        // Never let WARNING: lines hide the actual ERROR: line
+        return lines.lastOrNull { it.startsWith("ERROR:", ignoreCase = true) }
+            ?: lines.lastOrNull { !it.startsWith("WARNING:", ignoreCase = true) && !it.startsWith("[debug]", ignoreCase = true) }
+            ?: lines.lastOrNull()
+            ?: ""
+    }
+
+    fun isOutdatedEngineError(raw: String?): Boolean {
+        if (raw.isNullOrBlank()) return false
+        val lower = raw.lowercase()
+        return lower.contains("older than 90 days") ||
+            lower.contains("confirm you are on the latest version") ||
+            lower.contains("no supported javascript runtime") ||
+            lower.contains("unable to extract") ||
+            lower.contains("requested format is not available") ||
+            lower.contains("http error 403")
+    }
+
+    fun isInstagramLoginWall(raw: String?): Boolean {
+        if (raw.isNullOrBlank()) return false
+        val lower = raw.lowercase()
+        return lower.contains("instagram") && (
+            lower.contains("empty media response") ||
+                lower.contains("login required") ||
+                lower.contains("rate-limit") ||
+                lower.contains("use --cookies") ||
+                lower.contains("login page")
+            )
+    }
+
     fun humanReadableError(raw: String?): String {
         if (raw.isNullOrBlank()) return "Download failed. Please try again."
-        val lower = raw.lowercase()
+        val primary = extractPrimaryErrorLine(raw)
+        val lower = primary.lowercase().ifBlank { raw.lowercase() }
+        val fullLower = raw.lowercase()
+
         return when {
             lower.contains("unable to resolve host") || lower.contains("no address associated") ->
                 "No internet connection or domain could not be reached."
             lower.contains("timeout") || lower.contains("timed out") ->
-                "Connection timed out. Check your network and retry."
+                "Timed out waiting for a response. Retry or check your network."
+            isInstagramLoginWall(raw) ->
+                "Instagram blocked anonymous access for this Reel. Try updating yt-dlp or add an optional Cobalt API endpoint in Settings."
+            lower.contains("not a bot") || fullLower.contains("not a bot") ->
+                "YouTube triggered a bot check on your IP. Try switching network (Wi-Fi / 5G) or updating yt-dlp."
+            lower.contains("requested format is not available") ->
+                "That quality isn't available for this video. Update yt-dlp or try a lower tier."
             lower.contains("login") || lower.contains("sign in") || lower.contains("private") ->
-                "This post appears to be private or requires sign-in."
+                "This post is private or requires sign-in (LinkDrop is zero-login)."
+            lower.contains("aria2c exited") || fullLower.contains("cert.pem") ->
+                "aria2c failed (SSL/network). Disable aria2c in Settings to use native -N 8."
             lower.contains("http error 403") || lower.contains("forbidden") ->
-                "Access denied (403). Try updating yt-dlp in Settings."
+                "Access denied (403). Update yt-dlp in Settings and retry."
             lower.contains("http error 404") || lower.contains("not found") ->
                 "Media not found (404). The link may have expired or been removed."
             lower.contains("http error 429") || lower.contains("too many requests") ->
-                "Rate limited by the platform. Wait a moment and retry."
+                "Rate limited by the platform. Wait a minute and retry."
             lower.contains("unsupported url") ->
-                "This URL is not directly supported yet."
+                "This URL isn't supported yet."
             lower.contains("space") || lower.contains("enospc") ->
-                "Not enough storage space left on your device."
-            else -> raw.lineSequence().firstOrNull { it.isNotBlank() }?.take(180)
-                ?: "Download failed. Please try again."
+                "Not enough storage space on your device."
+            primary.isNotBlank() ->
+                primary.removePrefix("ERROR:").trim().take(200)
+            else -> "Download failed. Please try again."
         }
     }
 }

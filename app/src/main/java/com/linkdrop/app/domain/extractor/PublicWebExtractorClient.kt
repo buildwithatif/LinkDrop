@@ -24,6 +24,103 @@ class PublicWebExtractorClient(
         """https?://[^\s"'<>\\]+?\.(?:mp4|m3u8)(?:\?[^\s"'<>\\]*)?""",
         RegexOption.IGNORE_CASE
     )
+    private val igShortcodeRegex = Regex(
+        """instagram\.com/(?:[^/]+/)?(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val igVideoUrlJsonRegex = Regex(
+        """"video_url"\s*:\s*"((?:\\.|[^"\\])+)"""",
+        RegexOption.IGNORE_CASE
+    )
+    private val igDisplayUrlJsonRegex = Regex(
+        """"display_url"\s*:\s*"((?:\\.|[^"\\])+)"""",
+        RegexOption.IGNORE_CASE
+    )
+    private val igCaptionJsonRegex = Regex(
+        """"accessibility_caption"\s*:\s*"((?:\\.|[^"\\])+)"""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun resolveRedirects(url: String): String {
+        val lower = url.lowercase()
+        val needsResolve = lower.contains("/share/") ||
+            lower.contains("vm.tiktok.com") ||
+            lower.contains("t.co/") ||
+            lower.contains("redd.it/") ||
+            lower.contains("instagr.am/") ||
+            lower.contains("fb.watch/")
+        if (!needsResolve) return url
+
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", OkHttpNewPipeDownloader.MOBILE_USER_AGENT)
+                .head()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                resp.request.url.toString().ifBlank { url }
+            }
+        }.getOrDefault(url)
+    }
+
+    fun extractInstagramEmbed(url: String): MediaMetadata? {
+        val shortcode = igShortcodeRegex.find(url)?.groupValues?.getOrNull(1) ?: return null
+        val candidates = listOf(
+            "https://www.instagram.com/reel/$shortcode/embed/captioned/",
+            "https://www.instagram.com/p/$shortcode/embed/captioned/",
+            "https://www.instagram.com/reel/$shortcode/embed/"
+        )
+
+        for (embedUrl in candidates) {
+            val html = fetchHtml(embedUrl, useDesktopUa = true) ?: continue
+            val rawVideo = igVideoUrlJsonRegex.find(html)?.groupValues?.getOrNull(1)
+                ?: directMediaRegex.find(html)?.value
+                ?: continue
+            val videoUrl = unescapeJsonUrl(rawVideo)
+            if (!videoUrl.startsWith("http")) continue
+
+            val thumb = igDisplayUrlJsonRegex.find(html)?.groupValues?.getOrNull(1)
+                ?.let { unescapeJsonUrl(it) }
+                ?: run {
+                    val metas = parseMetas(html)
+                    metas["og:image"] ?: metas["twitter:image"]
+                }
+
+            val caption = igCaptionJsonRegex.find(html)?.groupValues?.getOrNull(1)
+                ?.let { unescapeJsonUrl(it) }
+                ?.take(80)
+                ?: "Instagram Reel ($shortcode)"
+
+            return MediaMetadata(
+                originalUrl = url,
+                cleanedUrl = "https://www.instagram.com/reel/$shortcode/",
+                title = caption,
+                thumbnailUrl = thumb,
+                platform = SourcePlatform.INSTAGRAM,
+                extractionTier = ExtractionTier.PUBLIC_EMBED,
+                formats = listOf(
+                    MediaFormatOption(
+                        id = "ig_embed_mp4",
+                        label = "Best MP4",
+                        subLabel = "Embed • Direct",
+                        kind = MediaKind.VIDEO,
+                        extension = "mp4",
+                        directUrl = videoUrl,
+                        isBestDefault = true
+                    ),
+                    MediaFormatOption(
+                        id = "ig_embed_mp3",
+                        label = "MP3 320k",
+                        subLabel = "FFmpeg",
+                        kind = MediaKind.AUDIO,
+                        extension = "mp3",
+                        ytDlpFormatSelector = "bestaudio/best"
+                    )
+                )
+            )
+        }
+        return null
+    }
 
     fun extract(url: String, platform: SourcePlatform): MediaMetadata? {
         // Direct file link short-circuit
@@ -48,7 +145,7 @@ class PublicWebExtractorClient(
                     MediaFormatOption(
                         id = "direct_$ext",
                         label = if (isAudio) ext.uppercase() else "Direct ${ext.uppercase()}",
-                        subLabel = ext.uppercase(),
+                        subLabel = "Direct",
                         kind = if (isAudio) MediaKind.AUDIO else MediaKind.VIDEO,
                         extension = ext,
                         directUrl = if (ext == "m3u8") null else url,
@@ -59,27 +156,12 @@ class PublicWebExtractorClient(
             )
         }
 
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", OkHttpNewPipeDownloader.MOBILE_USER_AGENT)
-            .header("Accept", "text/html,application/xhtml+xml")
-            .get()
-            .build()
-
-        val html = runCatching {
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                resp.body?.string()?.take(500_000)
-            }
-        }.getOrNull() ?: return null
-
-        val metas = mutableMapOf<String, String>()
-        metaRegex.findAll(html).forEach { m ->
-            metas[m.groupValues[1].lowercase()] = unescapeHtml(m.groupValues[2])
+        if (platform == SourcePlatform.INSTAGRAM) {
+            extractInstagramEmbed(url)?.let { return it }
         }
-        metaReverseRegex.findAll(html).forEach { m ->
-            metas.putIfAbsent(m.groupValues[2].lowercase(), unescapeHtml(m.groupValues[1]))
-        }
+
+        val html = fetchHtml(url, useDesktopUa = false) ?: return null
+        val metas = parseMetas(html)
 
         val title = metas["og:title"] ?: metas["twitter:title"] ?: "${platform.displayName} video"
         val thumb = metas["og:image"] ?: metas["twitter:image"]
@@ -88,7 +170,7 @@ class PublicWebExtractorClient(
             ?: metas["og:video:url"]
             ?: metas["og:video"]
             ?: metas["twitter:player:stream"]
-            ?: directMediaRegex.find(html)?.value?.replace("\\u0026", "&")?.replace("\\/", "/")
+            ?: directMediaRegex.find(html)?.value?.let { unescapeJsonUrl(it) }
 
         if (videoUrl.isNullOrBlank() || !videoUrl.startsWith("http")) {
             return null
@@ -106,7 +188,7 @@ class PublicWebExtractorClient(
                 MediaFormatOption(
                     id = "og_video",
                     label = if (isHls) "Best Stream (HLS)" else "Best MP4",
-                    subLabel = "MP4",
+                    subLabel = if (isHls) "HLS" else "Direct",
                     kind = MediaKind.VIDEO,
                     extension = "mp4",
                     directUrl = if (isHls) null else videoUrl,
@@ -115,8 +197,8 @@ class PublicWebExtractorClient(
                 ),
                 MediaFormatOption(
                     id = "og_audio",
-                    label = "MP3 (320k)",
-                    subLabel = "Audio",
+                    label = "MP3 320k",
+                    subLabel = "FFmpeg",
                     kind = MediaKind.AUDIO,
                     extension = "mp3",
                     directUrl = null,
@@ -126,6 +208,45 @@ class PublicWebExtractorClient(
         )
     }
 
+    private fun fetchHtml(url: String, useDesktopUa: Boolean): String? {
+        val ua = if (useDesktopUa) DESKTOP_USER_AGENT else OkHttpNewPipeDownloader.MOBILE_USER_AGENT
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", ua)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .get()
+            .build()
+        return runCatching {
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                resp.body?.string()?.take(700_000)
+            }
+        }.getOrNull()
+    }
+
+    private fun parseMetas(html: String): Map<String, String> {
+        val metas = mutableMapOf<String, String>()
+        metaRegex.findAll(html).forEach { m ->
+            metas[m.groupValues[1].lowercase()] = unescapeHtml(m.groupValues[2])
+        }
+        metaReverseRegex.findAll(html).forEach { m ->
+            metas.putIfAbsent(m.groupValues[2].lowercase(), unescapeHtml(m.groupValues[1]))
+        }
+        return metas
+    }
+
+    private fun unescapeJsonUrl(input: String): String = input
+        .replace("\\u0026", "&")
+        .replace("\\u002F", "/")
+        .replace("\\u002f", "/")
+        .replace("\\u003D", "=")
+        .replace("\\u003d", "=")
+        .replace("\\/", "/")
+        .replace("&amp;", "&")
+        .replace("\\\"", "\"")
+        .trim()
+
     private fun unescapeHtml(input: String): String = input
         .replace("&amp;", "&")
         .replace("&quot;", "\"")
@@ -133,4 +254,9 @@ class PublicWebExtractorClient(
         .replace("&#x27;", "'")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
+
+    companion object {
+        private const val DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    }
 }

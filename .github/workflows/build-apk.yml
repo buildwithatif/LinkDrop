@@ -54,7 +54,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$GITHUB_REF" != refs/tags/* ]]; then
-            TAG="v1.0.0"
+            TAG="v1.1.0"
           fi
           OUT="LinkDrop-${TAG}-arm64-v8a-debug.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$OUT"
@@ -79,13 +79,15 @@ jobs:
           SHA256: ${{ steps.apk.outputs.sha256 }}
         run: |
           cat <<'EOF' > release-notes.md
-          Automated build of **LinkDrop** — ad-free, 100% zero-login Android media downloader (minSdk 29, targetSdk 35, `arm64-v8a`).
+          Automated build of **LinkDrop v1.1.0** — ad-free, 100% zero-login Android media downloader (minSdk 29, targetSdk 35, `arm64-v8a`).
 
-          ### Included
-          - 3-tier zero-login extraction engine: NewPipeExtractor v0.27.1 + yt-dlp 0.18.1 (with FFmpeg & aria2c) + optional Cobalt / Open Graph / public stream fallback
-          - Floating translucent Share Sheet (`ACTION_SEND` & `ACTION_PROCESS_TEXT`)
-          - Background DownloadService with parallel queue (1–4), aria2c turbo mode, Pause/Resume/Cancel notifications, and MediaScanner indexing into `Downloads/LinkDrop`
-          - Material 3 (Dynamic Color / Material You) UI with Home, Downloads, Settings tabs & Quick Settings Tile
+          ### What's New in v1.1.0
+          - **OLED Dark + Signal Green UI overhaul**: True `#09090B` OLED canvas, crisp hairline borders, tabular stats (`tnum`), compact Share Sheet with `Video | Audio` underline tabs, live extraction status, and **Quick Download** button (no more giant shimmer box or AI-slop cards). Opt-in Light, System, and Material You modes in Settings.
+          - **Reliable Downloads (YTDLnis/Seal 2026 fixes)**: Replaced default `aria2c` with native `yt-dlp -N 8` (eliminates Android 15/16 SSL/TLS `cert.pem` failures), added automatic `aria2c -> native` and `outdated -> NIGHTLY update + retry` fallbacks, removed broken mobile Chrome UA override, and added `CompletableDeferred` init gate.
+          - **Auto-update `yt-dlp` on launch**: Silently updates the bundled `2025.11.12` binary to `NIGHTLY` in the background.
+          - **Fast Direct Downloads**: Streams progressive MP4 / M4A directly via OkHttp when resolved by NewPipe/Embed (zero Python/`libqjs.so` cold-start overhead), falling back to `yt-dlp` on 403.
+          - **Faster Instagram Reels**: Races `/embed/captioned/` against Cobalt before `yt-dlp`, with redirect resolution and fast `3.5s` WebView login-abort.
+          - **Real Error Reporting**: Extracts actual `ERROR:` lines instead of hiding them behind `WARNING:` lines, with expandable monospace error log + Copy Log on failed items.
           EOF
           echo "" >> release-notes.md
           echo "**SHA-256**: \`$SHA256\`" >> release-notes.md

@@ -5,6 +5,7 @@ import com.linkdrop.app.data.local.DownloadEntity
 import com.linkdrop.app.domain.model.DownloadItem
 import com.linkdrop.app.domain.model.DownloadStatus
 import com.linkdrop.app.domain.model.MediaFormatOption
+import com.linkdrop.app.domain.model.MediaKind
 import com.linkdrop.app.domain.model.MediaMetadata
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -21,7 +22,11 @@ class DownloadRepository(private val dao: DownloadDao) {
     suspend fun getById(id: Long): DownloadItem? = dao.getById(id)?.toDomain()
 
     suspend fun enqueue(metadata: MediaMetadata, format: MediaFormatOption): Long {
-        val useDirect = !format.directUrl.isNullOrBlank() && format.ytDlpFormatSelector.isNullOrBlank()
+        // Use fast direct OkHttp streaming whenever a real direct stream URL is available
+        // (progressive video or M4A audio). Only MP3 transcoding and adaptive DASH merges need yt-dlp/FFmpeg.
+        val needsTranscodeToMp3 = format.kind == MediaKind.AUDIO && format.extension.equals("mp3", ignoreCase = true)
+        val useDirect = !format.directUrl.isNullOrBlank() && !needsTranscodeToMp3
+
         val now = System.currentTimeMillis()
         val entity = DownloadEntity(
             sourceUrl = metadata.cleanedUrl,
@@ -42,6 +47,7 @@ class DownloadRepository(private val dao: DownloadDao) {
             etaSeconds = -1L,
             filePath = null,
             errorMessage = null,
+            rawErrorLog = null,
             createdAt = now,
             updatedAt = now
         )
@@ -72,8 +78,18 @@ class DownloadRepository(private val dao: DownloadDao) {
         )
     }
 
-    suspend fun updateStatus(id: Long, status: DownloadStatus, errorMessage: String? = null) {
-        dao.updateStatus(id = id, status = status.name, errorMessage = errorMessage)
+    suspend fun updateStatus(
+        id: Long,
+        status: DownloadStatus,
+        errorMessage: String? = null,
+        rawErrorLog: String? = null
+    ) {
+        dao.updateStatus(
+            id = id,
+            status = status.name,
+            errorMessage = errorMessage,
+            rawErrorLog = rawErrorLog
+        )
     }
 
     suspend fun markCompleted(id: Long, filePath: String, fileSize: Long) {

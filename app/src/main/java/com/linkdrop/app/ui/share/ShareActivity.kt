@@ -8,12 +8,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.dp
+import com.linkdrop.app.MainActivity
 import com.linkdrop.app.ui.components.FormatSheetContent
 import com.linkdrop.app.ui.components.SheetUiState
 import com.linkdrop.app.ui.theme.LinkDropTheme
@@ -32,9 +34,9 @@ class ShareActivity : ComponentActivity() {
         shareViewModel.processSharedText(sharedText)
 
         setContent {
-            LinkDropTheme {
+            val prefs by shareViewModel.preferences.collectAsState()
+            LinkDropTheme(themeMode = prefs.themeMode) {
                 val sheetState by shareViewModel.sheetState.collectAsState()
-                val prefs by shareViewModel.preferences.collectAsState()
                 val modalState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
                 LaunchedEffect(Unit) {
@@ -51,7 +53,8 @@ class ShareActivity : ComponentActivity() {
                             overrideActivityTransitionIfSupported()
                         },
                         sheetState = modalState,
-                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
                     ) {
                         FormatSheetContent(
                             state = sheetState,
@@ -59,7 +62,19 @@ class ShareActivity : ComponentActivity() {
                             preferredVideoLabel = prefs.defaultVideoQuality.label,
                             onToggleFastDownload = shareViewModel::setFastDownloadEnabled,
                             onSelectFormat = shareViewModel::enqueueAndFinish,
+                            onQuickDownload = shareViewModel::quickDownload,
                             onRetry = shareViewModel::retry,
+                            onUpdateEngine = shareViewModel::updateEngine,
+                            onOpenSettings = {
+                                startActivity(
+                                    Intent(this@ShareActivity, MainActivity::class.java).apply {
+                                        putExtra(MainActivity.EXTRA_INITIAL_TAB, MainActivity.TAB_SETTINGS)
+                                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                    }
+                                )
+                                finish()
+                                overrideActivityTransitionIfSupported()
+                            },
                             onDismiss = {
                                 finish()
                                 overrideActivityTransitionIfSupported()

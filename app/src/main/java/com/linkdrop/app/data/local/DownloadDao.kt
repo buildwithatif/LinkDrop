@@ -47,15 +47,16 @@ interface DownloadDao {
         updatedAt: Long = System.currentTimeMillis()
     )
 
-    @Query("UPDATE downloads SET status = :status, errorMessage = :errorMessage, speedText = '', etaSeconds = -1, updatedAt = :updatedAt WHERE id = :id")
+    @Query("UPDATE downloads SET status = :status, errorMessage = :errorMessage, rawErrorLog = :rawErrorLog, speedText = '', etaSeconds = -1, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateStatus(
         id: Long,
         status: String,
         errorMessage: String? = null,
+        rawErrorLog: String? = null,
         updatedAt: Long = System.currentTimeMillis()
     )
 
-    @Query("UPDATE downloads SET status = 'COMPLETED', progress = 1.0, filePath = :filePath, totalBytes = CASE WHEN :fileSize > 0 THEN :fileSize ELSE totalBytes END, downloadedBytes = CASE WHEN :fileSize > 0 THEN :fileSize ELSE downloadedBytes END, speedText = '', etaSeconds = 0, errorMessage = NULL, updatedAt = :updatedAt WHERE id = :id")
+    @Query("UPDATE downloads SET status = 'COMPLETED', progress = 1.0, filePath = :filePath, totalBytes = CASE WHEN :fileSize > 0 THEN :fileSize ELSE totalBytes END, downloadedBytes = CASE WHEN :fileSize > 0 THEN :fileSize ELSE downloadedBytes END, speedText = '', etaSeconds = 0, errorMessage = NULL, rawErrorLog = NULL, updatedAt = :updatedAt WHERE id = :id")
     suspend fun markCompleted(
         id: Long,
         filePath: String,

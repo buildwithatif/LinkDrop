@@ -1,6 +1,12 @@
 package com.linkdrop.app.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,27 +22,31 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VideoLibrary
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,6 +54,8 @@ import coil3.compose.AsyncImage
 import com.linkdrop.app.domain.model.DownloadItem
 import com.linkdrop.app.domain.model.DownloadStatus
 import com.linkdrop.app.domain.model.MediaKind
+import com.linkdrop.app.ui.theme.MonoLogStyle
+import com.linkdrop.app.ui.theme.TabularLabelStyle
 import com.linkdrop.app.util.Formatters
 
 @Composable
@@ -53,8 +65,8 @@ fun MediaThumbnail(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center
     ) {
         if (!item.thumbnailUrl.isNullOrBlank()) {
@@ -70,7 +82,7 @@ fun MediaThumbnail(
                 else Icons.Rounded.VideoLibrary,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
     }
@@ -83,115 +95,118 @@ fun ActiveDownloadCard(
     onCancel: (DownloadItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            MediaThumbnail(
+                item = item,
+                modifier = Modifier.size(width = 64.dp, height = 42.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                MediaThumbnail(
-                    item = item,
-                    modifier = Modifier.size(width = 76.dp, height = 52.dp)
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val statusLabel = when (item.status) {
-                        DownloadStatus.QUEUED -> "Queued"
-                        DownloadStatus.FETCHING -> "Fetching stream..."
-                        DownloadStatus.MERGING -> "Merging with FFmpeg..."
-                        DownloadStatus.PAUSED -> "Paused"
-                        else -> "${(item.progress * 100).toInt()}%"
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FormatBadge(text = item.formatExtension.uppercase())
-                        Text(
-                            text = statusLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                IconButton(onClick = { onPauseResume(item) }) {
-                    Icon(
-                        imageVector = if (item.status == DownloadStatus.PAUSED) Icons.Rounded.PlayArrow
-                        else Icons.Rounded.Pause,
-                        contentDescription = if (item.status == DownloadStatus.PAUSED) "Resume" else "Pause"
-                    )
-                }
-                IconButton(onClick = { onCancel(item) }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Cancel",
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-
-            if (item.status == DownloadStatus.FETCHING || item.status == DownloadStatus.MERGING ||
-                (item.status == DownloadStatus.DOWNLOADING && item.progress <= 0f)
-            ) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                )
-            } else {
-                LinearProgressIndicator(
-                    progress = { item.progress.coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                )
-            }
-
-            val sizeText = buildString {
-                if (item.downloadedBytes > 0L) append(Formatters.formatBytes(item.downloadedBytes))
-                if (item.totalBytes > 0L) {
-                    if (isNotEmpty()) append(" / ")
-                    append(Formatters.formatBytes(item.totalBytes))
-                }
-            }
-            val rightMeta = listOfNotNull(
-                item.speedText.takeIf { it.isNotBlank() },
-                if (item.etaSeconds >= 0L) "ETA ${Formatters.formatEta(item.etaSeconds)}" else null
-            ).joinToString(" • ")
-
-            Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = sizeText.ifBlank { item.platform.displayName },
-                    style = MaterialTheme.typography.labelSmall,
+                    text = item.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val statusLabel = when (item.status) {
+                    DownloadStatus.QUEUED -> "Queued"
+                    DownloadStatus.FETCHING -> if (item.speedText.isNotBlank()) item.speedText else "Resolving…"
+                    DownloadStatus.MERGING -> "Merging…"
+                    DownloadStatus.PAUSED -> "Paused"
+                    else -> "${(item.progress * 100).toInt()}%"
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FormatBadge(text = item.formatExtension.uppercase())
+                    Text(
+                        text = statusLabel,
+                        style = TabularLabelStyle,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            IconButton(onClick = { onPauseResume(item) }, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = if (item.status == DownloadStatus.PAUSED) Icons.Rounded.PlayArrow
+                    else Icons.Rounded.Pause,
+                    contentDescription = if (item.status == DownloadStatus.PAUSED) "Resume" else "Pause",
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(onClick = { onCancel(item) }, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Cancel",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        val isIndeterminate = item.status == DownloadStatus.FETCHING ||
+            item.status == DownloadStatus.MERGING ||
+            (item.status == DownloadStatus.DOWNLOADING && item.progress <= 0f)
+
+        if (isIndeterminate) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            )
+        } else {
+            LinearProgressIndicator(
+                progress = { item.progress.coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            )
+        }
+
+        val sizeText = buildString {
+            if (item.downloadedBytes > 0L) append(Formatters.formatBytes(item.downloadedBytes))
+            if (item.totalBytes > 0L) {
+                if (isNotEmpty()) append(" / ")
+                append(Formatters.formatBytes(item.totalBytes))
+            }
+        }
+        val rightMeta = listOfNotNull(
+            item.speedText.takeIf { it.isNotBlank() && item.status == DownloadStatus.DOWNLOADING },
+            if (item.etaSeconds >= 0L && item.status == DownloadStatus.DOWNLOADING) Formatters.formatEta(item.etaSeconds) else null
+        ).joinToString(" • ")
+
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = sizeText.ifBlank { item.platform.displayName },
+                style = TabularLabelStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            if (rightMeta.isNotBlank()) {
+                Text(
+                    text = rightMeta,
+                    style = TabularLabelStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(modifier = Modifier.weight(1f))
-                if (rightMeta.isNotBlank()) {
-                    Text(
-                        text = rightMeta,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
         }
     }
@@ -205,63 +220,56 @@ fun CompletedDownloadCard(
     onDelete: (DownloadItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable { onOpen(item) },
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+            .clickable { onOpen(item) }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        MediaThumbnail(
+            item = item,
+            modifier = Modifier.size(width = 68.dp, height = 44.dp)
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            MediaThumbnail(
-                item = item,
-                modifier = Modifier.size(width = 80.dp, height = 54.dp)
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FormatBadge(text = item.formatExtension.uppercase())
-                    val size = Formatters.formatBytes(item.totalBytes)
-                    if (size.isNotBlank()) {
-                        Text(
-                            text = size,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                FormatBadge(text = item.formatExtension.uppercase())
+                val size = Formatters.formatBytes(item.totalBytes)
+                if (size.isNotBlank()) {
+                    Text(
+                        text = size,
+                        style = TabularLabelStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-            IconButton(onClick = { onShare(item) }) {
-                Icon(
-                    imageVector = Icons.Rounded.Share,
-                    contentDescription = "Share"
-                )
-            }
-            IconButton(onClick = { onDelete(item) }) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "Delete",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+        }
+        IconButton(onClick = { onShare(item) }, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Rounded.Share, contentDescription = "Share", modifier = Modifier.size(18.dp))
+        }
+        IconButton(onClick = { onDelete(item) }, modifier = Modifier.size(34.dp)) {
+            Icon(
+                Icons.Rounded.DeleteOutline,
+                contentDescription = "Delete",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
@@ -273,64 +281,122 @@ fun FailedDownloadCard(
     onDelete: (DownloadItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f))
+    val context = LocalContext.current
+    var showRawLog by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ErrorOutline,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(22.dp)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${item.platform.displayName} • ${item.formatLabel}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = { onDelete(item) }, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    Icons.Rounded.DeleteOutline,
+                    contentDescription = "Remove",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Text(
+            text = item.errorMessage ?: "Download failed.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        AnimatedVisibility(visible = showRawLog && !item.rawErrorLog.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.background)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                    .padding(8.dp)
+            ) {
+                Text(
+                    text = item.rawErrorLog.orEmpty(),
+                    style = MonoLogStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 8,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (!item.rawErrorLog.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { showRawLog = !showRawLog }
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = item.platform.displayName,
+                        text = if (showRawLog) "Hide log" else "Error log",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-                IconButton(onClick = { onDelete(item) }) {
                     Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Remove"
+                        imageVector = if (showRawLog) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("LinkDrop Error Log", item.rawErrorLog))
+                        Toast.makeText(context, "Log copied", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.ContentCopy,
+                        contentDescription = "Copy log",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
-            Text(
-                text = item.errorMessage ?: "Download canceled or failed.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                FilledTonalButton(onClick = { onRetry(item) }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Retry")
-                }
+            Spacer(modifier = Modifier.weight(1f))
+            OutlinedButton(
+                onClick = { onRetry(item) },
+                modifier = Modifier.height(34.dp),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("Retry", style = MaterialTheme.typography.labelSmall)
             }
         }
     }
@@ -338,16 +404,14 @@ fun FailedDownloadCard(
 
 @Composable
 fun FormatBadge(text: String) {
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.primaryContainer
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
-    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(MaterialTheme.colorScheme.primaryContainer)
+            .padding(horizontal = 5.dp, vertical = 1.dp)
+    )
 }

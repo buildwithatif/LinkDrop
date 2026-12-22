@@ -54,7 +54,7 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val prefs = app.settingsDataStore.current()
             if (prefs.autoDownloadMode) {
-                enqueueAutoDownload(cleaned, prefs.defaultVideoQuality)
+                enqueueQuickDownload(cleaned, prefs.defaultVideoQuality)
                 return@launch
             }
             resolveForSheet(cleaned, prefs.fastDownloadEnabled, prefs.defaultVideoQuality)
@@ -68,7 +68,26 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun enqueueAutoDownload(url: String, quality: DefaultVideoQuality) {
+    fun quickDownload(url: String) {
+        fetchJob?.cancel()
+        viewModelScope.launch {
+            val prefs = app.settingsDataStore.current()
+            enqueueQuickDownload(url, prefs.defaultVideoQuality)
+        }
+    }
+
+    fun updateEngine() {
+        viewModelScope.launch {
+            val res = app.updateYoutubeDlNow(silent = false)
+            res.onSuccess { msg ->
+                Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(app, err.localizedMessage ?: "Update failed", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private suspend fun enqueueQuickDownload(url: String, quality: DefaultVideoQuality) {
         val platform = SourcePlatform.fromUrl(url)
         val selector = when (quality) {
             DefaultVideoQuality.Q_360P -> "bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/best[height<=360]/best"
@@ -89,7 +108,7 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
         )
         val id = app.downloadRepository.enqueueQuick(item)
         DownloadService.enqueue(app, id)
-        Toast.makeText(app, "Auto-downloading ${quality.label}...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(app, "Started ${quality.label} MP4", Toast.LENGTH_SHORT).show()
         _finishEvent.tryEmit(Unit)
     }
 
@@ -98,10 +117,14 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
         fastDownloadEnabled: Boolean,
         preferredQuality: DefaultVideoQuality
     ) {
-        _sheetState.value = SheetUiState.Loading(url)
+        _sheetState.value = SheetUiState.Loading(url, "Starting…")
         fetchJob?.cancel()
         fetchJob = viewModelScope.launch {
-            val result = app.extractorRouter.resolve(url)
+            val result = app.extractorRouter.resolve(url) { step ->
+                if (_sheetState.value is SheetUiState.Loading) {
+                    _sheetState.value = SheetUiState.Loading(url, step)
+                }
+            }
             result.onSuccess { meta ->
                 if (fastDownloadEnabled) {
                     val match = pickPreferredFormat(meta, preferredQuality)
@@ -112,9 +135,13 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _sheetState.value = SheetUiState.Ready(meta)
             }.onFailure { err ->
+                val rawErr = err.message.orEmpty()
                 _sheetState.value = SheetUiState.Error(
                     url = url,
-                    message = Formatters.humanReadableError(err.message)
+                    message = Formatters.humanReadableError(rawErr),
+                    rawLog = rawErr,
+                    showUpdateEngine = Formatters.isOutdatedEngineError(rawErr),
+                    showCobaltHint = Formatters.isInstagramLoginWall(rawErr)
                 )
             }
         }
@@ -142,7 +169,7 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val id = app.downloadRepository.enqueue(metadata, option)
             DownloadService.enqueue(app, id)
-            Toast.makeText(app, "LinkDrop: Downloading ${option.label}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, "Downloading ${option.label}", Toast.LENGTH_SHORT).show()
             _finishEvent.tryEmit(Unit)
         }
     }

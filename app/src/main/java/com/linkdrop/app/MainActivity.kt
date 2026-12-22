@@ -8,6 +8,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import com.linkdrop.app.ui.main.LinkDropApp
 import com.linkdrop.app.ui.main.MainTab
@@ -27,7 +29,8 @@ class MainActivity : ComponentActivity() {
         handleIntentExtras(intent)
 
         setContent {
-            LinkDropTheme {
+            val prefs by homeViewModel.preferences.collectAsState()
+            LinkDropTheme(themeMode = prefs.themeMode) {
                 LinkDropApp(
                     initialTab = initialTabState.value,
                     homeViewModel = homeViewModel
@@ -44,7 +47,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        // Auto-check clipboard strictly on window focus (never in background)
         if (hasFocus) {
             val clipboardText = readClipboardText()
             homeViewModel.onClipboardDetected(clipboardText)

@@ -74,7 +74,7 @@ class DownloadService : Service() {
                 if (id > 0L) pauseDownload(id)
             }
 
-            ACTION_RESUME -> {
+            ACTION_RESUME, ACTION_RETRY -> {
                 val id = intent.getLongExtra(EXTRA_DOWNLOAD_ID, -1L)
                 if (id > 0L) resumeDownload(id)
             }
@@ -82,11 +82,6 @@ class DownloadService : Service() {
             ACTION_CANCEL -> {
                 val id = intent.getLongExtra(EXTRA_DOWNLOAD_ID, -1L)
                 if (id > 0L) cancelDownload(id)
-            }
-
-            ACTION_RETRY -> {
-                val id = intent.getLongExtra(EXTRA_DOWNLOAD_ID, -1L)
-                if (id > 0L) resumeDownload(id)
             }
         }
 
@@ -128,18 +123,29 @@ class DownloadService : Service() {
                 concurrencySemaphore.withPermit {
                     if (canceledIds.contains(id) || pausedIds.contains(id)) return@withPermit
                     val fresh = app.downloadRepository.getById(id) ?: return@withPermit
-                    executeDownload(fresh, prefs.turboAria2cEnabled, prefs.includePlaylists)
+                    executeDownloadWithFallbacks(
+                        item = fresh,
+                        turboAria2c = prefs.turboAria2cEnabled,
+                        concurrentFragments = prefs.concurrentFragments.coerceIn(1, 16),
+                        includePlaylists = prefs.includePlaylists
+                    )
                 }
             } catch (_: CancellationException) {
                 // Handled by pause/cancel state updates
             } catch (e: Throwable) {
                 if (!canceledIds.contains(id) && !pausedIds.contains(id)) {
-                    val friendly = Formatters.humanReadableError(e.message)
-                    app.downloadRepository.updateStatus(id, DownloadStatus.FAILED, friendly)
+                    val raw = e.message.orEmpty().take(2000)
+                    val friendly = Formatters.humanReadableError(raw)
+                    app.downloadRepository.updateStatus(
+                        id = id,
+                        status = DownloadStatus.FAILED,
+                        errorMessage = friendly,
+                        rawErrorLog = raw.ifBlank { e.javaClass.simpleName }
+                    )
                     app.downloadRepository.getById(id)?.let {
                         notificationHelper.notifyFailed(it, friendly)
                     }
-                    Log.e(TAG, "Download $id failed", e)
+                    Log.e(TAG, "Download $id failed: $raw", e)
                 }
             } finally {
                 activeJobs.remove(id)
@@ -150,19 +156,77 @@ class DownloadService : Service() {
         activeJobs[id] = job
     }
 
-    private suspend fun executeDownload(
+    private suspend fun executeDownloadWithFallbacks(
         item: DownloadItem,
         turboAria2c: Boolean,
+        concurrentFragments: Int,
         includePlaylists: Boolean
     ) {
         val outputDir = FileActions.getDownloadDirectory()
         val startTime = System.currentTimeMillis() - 1000L
 
+        // 1. Try fast zero-Python direct OkHttp download first whenever available
         if (item.useDirectStream && !item.directDownloadUrl.isNullOrBlank()) {
-            executeDirectOkHttpDownload(item, outputDir)
-        } else {
-            executeYtDlpDownload(item, outputDir, turboAria2c, includePlaylists, startTime)
+            val directError = runCatching {
+                executeDirectOkHttpDownload(item, outputDir)
+                return
+            }.exceptionOrNull()
+
+            if (canceledIds.contains(item.id) || pausedIds.contains(item.id)) return
+            Log.w(TAG, "Direct download failed for ${item.id}, falling back to yt-dlp", directError)
+            // Only abort if there's no yt-dlp source URL to fall back on
+            if (item.sourceUrl.isBlank()) {
+                throw directError ?: IllegalStateException("Direct download failed")
+            }
         }
+
+        // 2. Ensure yt-dlp native runtime is initialized before spawning
+        if (!app.awaitYoutubeDlReady()) {
+            throw IllegalStateException(app.engineInitError ?: "yt-dlp engine failed to initialize")
+        }
+
+        // 3. Execute yt-dlp with automatic aria2c->native and outdated-engine->update+retry fallbacks
+        val firstAttempt = runCatching {
+            executeYtDlpDownload(item, outputDir, useAria2c = turboAria2c, concurrentFragments = concurrentFragments, includePlaylists = includePlaylists, startTimeMs = startTime)
+        }
+        if (firstAttempt.isSuccess || canceledIds.contains(item.id) || pausedIds.contains(item.id)) return
+
+        val firstErr = firstAttempt.exceptionOrNull()
+        val firstMsg = firstErr?.message.orEmpty()
+
+        // Fallback A: aria2c SSL/cert.pem/network failure -> retry immediately with native yt-dlp -N 8
+        if (turboAria2c) {
+            Log.w(TAG, "aria2c failed for ${item.id}, retrying with native yt-dlp -N $concurrentFragments")
+            val nativeRetry = runCatching {
+                executeYtDlpDownload(item, outputDir, useAria2c = false, concurrentFragments = concurrentFragments, includePlaylists = includePlaylists, startTimeMs = System.currentTimeMillis() - 1000L)
+            }
+            if (nativeRetry.isSuccess || canceledIds.contains(item.id) || pausedIds.contains(item.id)) return
+            val retryMsg = nativeRetry.exceptionOrNull()?.message.orEmpty()
+            if (!Formatters.isOutdatedEngineError(retryMsg)) {
+                throw nativeRetry.exceptionOrNull() ?: firstErr!!
+            }
+        }
+
+        // Fallback B: Outdated yt-dlp (e.g. bundled 2025.11.12) -> auto-update NIGHTLY once and retry once
+        if (Formatters.isOutdatedEngineError(firstMsg) && !Formatters.isInstagramLoginWall(firstMsg)) {
+            app.downloadRepository.updateProgress(
+                id = item.id,
+                status = DownloadStatus.FETCHING,
+                progress = 0f,
+                downloadedBytes = 0L,
+                totalBytes = item.totalBytes,
+                speedText = "Updating yt-dlp…",
+                etaSeconds = -1L
+            )
+            notificationHelper.notifyItemProgress(item.copy(status = DownloadStatus.FETCHING))
+            val updateOk = app.updateYoutubeDlNow(silent = false).isSuccess
+            if (updateOk && !canceledIds.contains(item.id) && !pausedIds.contains(item.id)) {
+                executeYtDlpDownload(item, outputDir, useAria2c = false, concurrentFragments = concurrentFragments, includePlaylists = includePlaylists, startTimeMs = System.currentTimeMillis() - 1000L)
+                return
+            }
+        }
+
+        throw firstErr ?: IllegalStateException("Download failed")
     }
 
     private suspend fun executeDirectOkHttpDownload(item: DownloadItem, outputDir: File) {
@@ -198,7 +262,7 @@ class DownloadService : Service() {
 
             body.byteStream().use { input ->
                 FileOutputStream(outFile).use { output ->
-                    val buffer = ByteArray(32 * 1024)
+                    val buffer = ByteArray(64 * 1024)
                     while (true) {
                         if (canceledIds.contains(item.id) || pausedIds.contains(item.id)) {
                             outFile.delete()
@@ -210,7 +274,7 @@ class DownloadService : Service() {
                         downloaded += read
 
                         val now = System.currentTimeMillis()
-                        if (now - lastEmit >= 350L) {
+                        if (now - lastEmit >= 300L) {
                             lastEmit = now
                             val elapsedSec = max(0.2, (now - startedMs) / 1000.0)
                             val bytesPerSec = downloaded / elapsedSec
@@ -247,6 +311,11 @@ class DownloadService : Service() {
                 }
             }
 
+            if (outFile.length() < 1024L) {
+                outFile.delete()
+                throw IllegalStateException("Direct stream returned an empty file")
+            }
+
             completeItem(item, outFile)
         }
     }
@@ -254,7 +323,8 @@ class DownloadService : Service() {
     private suspend fun executeYtDlpDownload(
         item: DownloadItem,
         outputDir: File,
-        turboAria2c: Boolean,
+        useAria2c: Boolean,
+        concurrentFragments: Int,
         includePlaylists: Boolean,
         startTimeMs: Long
     ) {
@@ -275,26 +345,32 @@ class DownloadService : Service() {
         val outputTemplate = "${outputDir.absolutePath}/%(title).80s.%(ext)s"
         val request = YoutubeDLRequest(item.sourceUrl).apply {
             addOption("--no-mtime")
+            addOption("--no-update")
             if (!includePlaylists) {
                 addOption("--no-playlist")
             }
-            addOption("--user-agent", OkHttpNewPipeDownloader.MOBILE_USER_AGENT)
             addOption("-o", outputTemplate)
 
-            if (turboAria2c) {
+            if (useAria2c) {
                 addOption("--downloader", "libaria2c.so")
-                addOption("--downloader-args", "aria2c:-x 8 -k 1M")
+                addOption("--downloader-args", "aria2c:-x 8 -k 1M --check-certificate=false")
+            } else {
+                // Recommended by YTDLnis: native yt-dlp concurrent fragment downloads (fast & TLS-safe)
+                addOption("-N", concurrentFragments.toString())
             }
 
             if (item.mediaKind == MediaKind.AUDIO) {
+                val ext = item.formatExtension.ifBlank { "mp3" }
                 addOption("-x")
-                addOption("--audio-format", item.formatExtension.ifBlank { "mp3" })
+                addOption("--audio-format", ext)
                 addOption("--audio-quality", "0")
-                addOption("--embed-thumbnail")
-                addOption("--add-metadata")
+                if (ext == "mp3" || ext == "m4a") {
+                    addOption("--embed-thumbnail")
+                    addOption("--add-metadata")
+                }
             } else {
                 val selector = item.ytDlpFormatSelector?.takeIf { it.isNotBlank() }
-                    ?: "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best"
+                    ?: "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
                 addOption("-f", selector)
                 addOption("--merge-output-format", "mp4")
             }
@@ -330,7 +406,7 @@ class DownloadService : Service() {
             }
 
             val now = System.currentTimeMillis()
-            if (isMerging || now - lastEmit >= 400L) {
+            if (isMerging || now - lastEmit >= 350L) {
                 lastEmit = now
                 val normProgress = if (progress >= 0f) (progress / 100f).coerceIn(0f, 1f) else 0f
                 val downloadedBytes = if (estimatedTotalBytes > 0L) {
@@ -365,8 +441,15 @@ class DownloadService : Service() {
         if (canceledIds.contains(item.id) || pausedIds.contains(item.id)) return
 
         if (response.exitCode != 0) {
+            val combined = buildString {
+                if (response.err.isNotBlank()) append(response.err.trim())
+                if (response.out.isNotBlank()) {
+                    if (isNotEmpty()) append('\n')
+                    append(response.out.trim().takeLast(600))
+                }
+            }
             throw IllegalStateException(
-                response.err.ifBlank { response.out }.ifBlank { "yt-dlp exited with code ${response.exitCode}" }
+                combined.ifBlank { "yt-dlp exited with code ${response.exitCode}" }
             )
         }
 

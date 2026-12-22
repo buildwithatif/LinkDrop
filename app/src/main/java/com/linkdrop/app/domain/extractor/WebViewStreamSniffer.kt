@@ -18,8 +18,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Short-lived, invisible WebView network-request sniffer that intercepts public .mp4 / .m3u8
- * stream URLs with a strict 6-second timeout. Strictly zero-login: never shows UI, never prompts
- * sign-in, and never reads or stores cookies.
+ * stream URLs with a strict 3.5-second timeout and immediate abort on login redirects.
+ * Strictly zero-login: never shows UI, never prompts sign-in, and never reads or stores cookies.
  */
 class WebViewStreamSniffer(private val context: Context) {
 
@@ -36,12 +36,17 @@ class WebViewStreamSniffer(private val context: Context) {
                 wv.settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = false
-                    databaseEnabled = false
-                    saveFormData = false
                     mediaPlaybackRequiresUserGesture = true
                     userAgentString = OkHttpNewPipeDownloader.MOBILE_USER_AGENT
                 }
                 wv.webViewClient = object : WebViewClient() {
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                        val u = url.orEmpty().lowercase()
+                        if (u.contains("/accounts/login") || u.contains("/login/") || u.contains("accounts.google.com")) {
+                            if (!deferred.isCompleted) deferred.complete(null)
+                        }
+                    }
+
                     override fun shouldInterceptRequest(
                         view: WebView?,
                         request: WebResourceRequest?
@@ -97,6 +102,6 @@ class WebViewStreamSniffer(private val context: Context) {
     }
 
     companion object {
-        private const val TIMEOUT_MS = 6_000L
+        private const val TIMEOUT_MS = 3_500L
     }
 }

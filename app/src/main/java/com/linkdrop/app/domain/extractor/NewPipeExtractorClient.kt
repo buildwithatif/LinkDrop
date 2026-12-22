@@ -37,8 +37,12 @@ class NewPipeExtractorClient {
 
         val audioStreams = runCatching { extractor.audioStreams }.getOrDefault(emptyList())
         val bestAudio = audioStreams.maxByOrNull { it.averageBitrate }
+        val bestM4aAudio = audioStreams
+            .filter { it.format?.suffix.equals("m4a", ignoreCase = true) }
+            .maxByOrNull { it.averageBitrate }
+            ?: bestAudio
         val estimatedAudioBytes = bestAudio?.let {
-            if (it.itagItem?.contentLength ?: -1L > 0L) {
+            if ((it.itagItem?.contentLength ?: -1L) > 0L) {
                 it.itagItem!!.contentLength
             } else if (duration > 0L && it.averageBitrate > 0) {
                 (it.averageBitrate * 1000L / 8L) * duration
@@ -47,29 +51,26 @@ class NewPipeExtractorClient {
 
         val formats = mutableListOf<MediaFormatOption>()
 
-        // Always expose clean audio options
+        // Audio options: M4A uses NewPipe's direct URL for instant zero-Python download
+        formats += MediaFormatOption(
+            id = "audio_m4a_best",
+            label = "M4A Best",
+            subLabel = "Direct • Fast",
+            kind = MediaKind.AUDIO,
+            extension = "m4a",
+            fileSizeBytes = estimatedAudioBytes,
+            ytDlpFormatSelector = "bestaudio[ext=m4a]/bestaudio/best",
+            directUrl = bestM4aAudio?.content
+        )
         formats += MediaFormatOption(
             id = "audio_mp3_320",
-            label = "MP3 (320k)",
-            subLabel = "Audio",
+            label = "MP3 320k",
+            subLabel = "FFmpeg",
             kind = MediaKind.AUDIO,
             extension = "mp3",
             fileSizeBytes = if (duration > 0L) (320_000L / 8L) * duration else estimatedAudioBytes,
             ytDlpFormatSelector = "bestaudio/best",
             directUrl = bestAudio?.content
-        )
-        formats += MediaFormatOption(
-            id = "audio_m4a_best",
-            label = "M4A (Best)",
-            subLabel = "Audio",
-            kind = MediaKind.AUDIO,
-            extension = "m4a",
-            fileSizeBytes = estimatedAudioBytes,
-            ytDlpFormatSelector = "bestaudio[ext=m4a]/bestaudio/best",
-            directUrl = audioStreams
-                .filter { it.format?.suffix.equals("m4a", ignoreCase = true) }
-                .maxByOrNull { it.averageBitrate }
-                ?.content ?: bestAudio?.content
         )
 
         if (platform != SourcePlatform.SOUNDCLOUD) {
@@ -78,8 +79,7 @@ class NewPipeExtractorClient {
                 addAll(runCatching { extractor.videoOnlyStreams }.getOrDefault(emptyList()))
             }
 
-            val videoOptions = buildDeduplicatedVideoTiers(allVideoStreams, duration, estimatedAudioBytes)
-            formats += videoOptions
+            formats += buildDeduplicatedVideoTiers(allVideoStreams, duration, estimatedAudioBytes)
         }
 
         return MediaMetadata(
@@ -103,11 +103,11 @@ class NewPipeExtractorClient {
         data class TierBucket(val id: String, val label: String, val selector: String, val range: IntRange)
 
         val buckets = listOf(
-            TierBucket("v_360", "360p", "bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best[height<=360]/best", 0..399),
-            TierBucket("v_480", "480p", "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best", 400..599),
-            TierBucket("v_720", "720p", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best", 600..899),
-            TierBucket("v_1080", "1080p", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best", 900..1299),
-            TierBucket("v_best", "1440p/4K Best", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best", 1300..10000)
+            TierBucket("v_360", "360p", "bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/best[height<=360][ext=mp4]/best[height<=360]/best", 0..399),
+            TierBucket("v_480", "480p", "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480][ext=mp4]/best[height<=480]/best", 400..599),
+            TierBucket("v_720", "720p", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[height<=720]/best", 600..899),
+            TierBucket("v_1080", "1080p", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[height<=1080]/best", 900..1299),
+            TierBucket("v_best", "1440p/4K", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best", 1300..10000)
         )
 
         val result = mutableListOf<MediaFormatOption>()
@@ -116,7 +116,8 @@ class NewPipeExtractorClient {
             if (matching.isEmpty()) continue
             val preferred = matching
                 .sortedWith(
-                    compareByDescending<VideoStream> { it.format?.suffix.equals("mp4", ignoreCase = true) }
+                    compareByDescending<VideoStream> { !it.isVideoOnly() && it.format?.suffix.equals("mp4", ignoreCase = true) }
+                        .thenByDescending { it.format?.suffix.equals("mp4", ignoreCase = true) }
                         .thenByDescending { it.height }
                         .thenByDescending { it.bitrate }
                 )
@@ -127,26 +128,26 @@ class NewPipeExtractorClient {
                     (preferred.bitrate.toLong() / 8L) * durationSeconds
                 } else null
 
+            val isProgressive = !preferred.isVideoOnly()
             val totalApprox = videoBytes?.let { v ->
-                if (preferred.isVideoOnly && approxAudioBytes != null) v + approxAudioBytes else v
+                if (!isProgressive && approxAudioBytes != null) v + approxAudioBytes else v
             }
 
             result += MediaFormatOption(
                 id = bucket.id,
                 label = bucket.label,
-                subLabel = "MP4",
+                subLabel = if (isProgressive) "MP4 • Direct" else "MP4",
                 kind = MediaKind.VIDEO,
                 extension = "mp4",
                 height = preferred.height,
                 fileSizeBytes = totalApprox,
                 ytDlpFormatSelector = bucket.selector,
-                directUrl = if (!preferred.isVideoOnly) preferred.content else null,
-                isBestDefault = bucket.id == "v_1080"
+                directUrl = if (isProgressive) preferred.content else null,
+                isBestDefault = bucket.id == "v_1080" || (bucket.id == "v_720" && isProgressive)
             )
         }
 
         if (result.isEmpty()) {
-            // Fallback generic video tiers when streams require DASH/yt-dlp resolution
             result += listOf(
                 MediaFormatOption(
                     id = "v_720",
