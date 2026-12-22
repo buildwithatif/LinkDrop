@@ -1,0 +1,498 @@
+package com.linkdrop.app.service
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import com.linkdrop.app.LinkDropApplication
+import com.linkdrop.app.domain.extractor.OkHttpNewPipeDownloader
+import com.linkdrop.app.domain.model.DownloadItem
+import com.linkdrop.app.domain.model.DownloadStatus
+import com.linkdrop.app.domain.model.MediaKind
+import com.linkdrop.app.util.FileActions
+import com.linkdrop.app.util.Formatters
+import com.linkdrop.app.util.UrlParser
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.max
+
+class DownloadService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var app: LinkDropApplication
+    private lateinit var notificationHelper: DownloadNotificationHelper
+
+    private val activeJobs = ConcurrentHashMap<Long, Job>()
+    private val processIds = ConcurrentHashMap<Long, String>()
+    private val pausedIds = ConcurrentHashMap.newKeySet<Long>()
+    private val canceledIds = ConcurrentHashMap.newKeySet<Long>()
+
+    @Volatile
+    private var concurrencySemaphore = Semaphore(2)
+
+    @Volatile
+    private var currentLimit = 2
+
+    private val speedRegex = Regex("""at\s+([0-9.]+\s*[KMGTP]?i?B/s)""", RegexOption.IGNORE_CASE)
+    private val totalSizeRegex = Regex("""of\s+~?\s*([0-9.]+)\s*([KMGTP]?i?B)""", RegexOption.IGNORE_CASE)
+
+    override fun onCreate() {
+        super.onCreate()
+        app = application as LinkDropApplication
+        notificationHelper = DownloadNotificationHelper(this)
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForegroundSafely()
+
+        when (intent?.action) {
+            ACTION_ENQUEUE -> {
+                val id = intent.getLongExtra(EXTRA_DOWNLOAD_ID, -1L)
+                if (id > 0L) launchDownload(id)
+            }
+
+            ACTION_PAUSE -> {
+                val id = intent.getLongExtra(EXTRA_DOWNLOAD_ID, -1L)
+                if (id > 0L) pauseDownload(id)
+            }
+
+            ACTION_RESUME -> {
+                val id = intent.getLongExtra(EXTRA_DOWNLOAD_ID, -1L)
+                if (id > 0L) resumeDownload(id)
+            }
+
+            ACTION_CANCEL -> {
+                val id = intent.getLongExtra(EXTRA_DOWNLOAD_ID, -1L)
+                if (id > 0L) cancelDownload(id)
+            }
+
+            ACTION_RETRY -> {
+                val id = intent.getLongExtra(EXTRA_DOWNLOAD_ID, -1L)
+                if (id > 0L) resumeDownload(id)
+            }
+        }
+
+        return START_NOT_STICKY
+    }
+
+    private fun startForegroundSafely() {
+        val notification = notificationHelper.buildSummaryNotification(max(1, activeJobs.size))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                DownloadNotificationHelper.SUMMARY_NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            startForeground(DownloadNotificationHelper.SUMMARY_NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun launchDownload(id: Long) {
+        if (activeJobs.containsKey(id)) return
+        canceledIds.remove(id)
+        pausedIds.remove(id)
+
+        val job = serviceScope.launch {
+            val prefs = app.settingsDataStore.current()
+            val desired = prefs.maxConcurrentDownloads.coerceIn(1, 4)
+            if (desired != currentLimit) {
+                currentLimit = desired
+                concurrencySemaphore = Semaphore(desired)
+            }
+
+            val item = app.downloadRepository.getById(id) ?: return@launch
+            notificationHelper.preloadThumbnail(item.thumbnailUrl)
+            app.downloadRepository.updateStatus(id, DownloadStatus.QUEUED)
+            notificationHelper.notifyItemProgress(item.copy(status = DownloadStatus.QUEUED))
+
+            try {
+                concurrencySemaphore.withPermit {
+                    if (canceledIds.contains(id) || pausedIds.contains(id)) return@withPermit
+                    val fresh = app.downloadRepository.getById(id) ?: return@withPermit
+                    executeDownload(fresh, prefs.turboAria2cEnabled, prefs.includePlaylists)
+                }
+            } catch (_: CancellationException) {
+                // Handled by pause/cancel state updates
+            } catch (e: Throwable) {
+                if (!canceledIds.contains(id) && !pausedIds.contains(id)) {
+                    val friendly = Formatters.humanReadableError(e.message)
+                    app.downloadRepository.updateStatus(id, DownloadStatus.FAILED, friendly)
+                    app.downloadRepository.getById(id)?.let {
+                        notificationHelper.notifyFailed(it, friendly)
+                    }
+                    Log.e(TAG, "Download $id failed", e)
+                }
+            } finally {
+                activeJobs.remove(id)
+                processIds.remove(id)
+                maybeStopService()
+            }
+        }
+        activeJobs[id] = job
+    }
+
+    private suspend fun executeDownload(
+        item: DownloadItem,
+        turboAria2c: Boolean,
+        includePlaylists: Boolean
+    ) {
+        val outputDir = FileActions.getDownloadDirectory()
+        val startTime = System.currentTimeMillis() - 1000L
+
+        if (item.useDirectStream && !item.directDownloadUrl.isNullOrBlank()) {
+            executeDirectOkHttpDownload(item, outputDir)
+        } else {
+            executeYtDlpDownload(item, outputDir, turboAria2c, includePlaylists, startTime)
+        }
+    }
+
+    private suspend fun executeDirectOkHttpDownload(item: DownloadItem, outputDir: File) {
+        val targetUrl = item.directDownloadUrl ?: throw IllegalStateException("Missing direct URL")
+        val safeTitle = UrlParser.sanitizeFileName(item.title, 80)
+        val outFile = File(outputDir, "$safeTitle.${item.formatExtension}")
+
+        app.downloadRepository.updateProgress(
+            id = item.id,
+            status = DownloadStatus.DOWNLOADING,
+            progress = 0f,
+            downloadedBytes = 0L,
+            totalBytes = item.totalBytes,
+            speedText = "",
+            etaSeconds = -1L
+        )
+
+        val request = Request.Builder()
+            .url(targetUrl)
+            .header("User-Agent", OkHttpNewPipeDownloader.MOBILE_USER_AGENT)
+            .build()
+
+        app.okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("HTTP Error ${response.code}: ${response.message}")
+            }
+            val body = response.body ?: throw IllegalStateException("Empty response body")
+            val contentLength = body.contentLength().takeIf { it > 0L } ?: item.totalBytes
+
+            var downloaded = 0L
+            var lastEmit = 0L
+            val startedMs = System.currentTimeMillis()
+
+            body.byteStream().use { input ->
+                FileOutputStream(outFile).use { output ->
+                    val buffer = ByteArray(32 * 1024)
+                    while (true) {
+                        if (canceledIds.contains(item.id) || pausedIds.contains(item.id)) {
+                            outFile.delete()
+                            return
+                        }
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit >= 350L) {
+                            lastEmit = now
+                            val elapsedSec = max(0.2, (now - startedMs) / 1000.0)
+                            val bytesPerSec = downloaded / elapsedSec
+                            val progress = if (contentLength > 0L) {
+                                (downloaded.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            val eta = if (contentLength > 0L && bytesPerSec > 100.0) {
+                                ((contentLength - downloaded) / bytesPerSec).toLong()
+                            } else -1L
+                            val speed = Formatters.formatSpeed(bytesPerSec)
+
+                            app.downloadRepository.updateProgress(
+                                id = item.id,
+                                status = DownloadStatus.DOWNLOADING,
+                                progress = progress,
+                                downloadedBytes = downloaded,
+                                totalBytes = contentLength,
+                                speedText = speed,
+                                etaSeconds = eta
+                            )
+                            notificationHelper.notifyItemProgress(
+                                item.copy(
+                                    status = DownloadStatus.DOWNLOADING,
+                                    progress = progress,
+                                    downloadedBytes = downloaded,
+                                    totalBytes = contentLength,
+                                    speedText = speed,
+                                    etaSeconds = eta
+                                )
+                            )
+                        }
+                    }
+                    output.flush()
+                }
+            }
+
+            completeItem(item, outFile)
+        }
+    }
+
+    private suspend fun executeYtDlpDownload(
+        item: DownloadItem,
+        outputDir: File,
+        turboAria2c: Boolean,
+        includePlaylists: Boolean,
+        startTimeMs: Long
+    ) {
+        val processId = "linkdrop_${item.id}"
+        processIds[item.id] = processId
+
+        app.downloadRepository.updateProgress(
+            id = item.id,
+            status = DownloadStatus.FETCHING,
+            progress = 0f,
+            downloadedBytes = 0L,
+            totalBytes = item.totalBytes,
+            speedText = "",
+            etaSeconds = -1L
+        )
+        notificationHelper.notifyItemProgress(item.copy(status = DownloadStatus.FETCHING))
+
+        val outputTemplate = "${outputDir.absolutePath}/%(title).80s.%(ext)s"
+        val request = YoutubeDLRequest(item.sourceUrl).apply {
+            addOption("--no-mtime")
+            if (!includePlaylists) {
+                addOption("--no-playlist")
+            }
+            addOption("--user-agent", OkHttpNewPipeDownloader.MOBILE_USER_AGENT)
+            addOption("-o", outputTemplate)
+
+            if (turboAria2c) {
+                addOption("--downloader", "libaria2c.so")
+                addOption("--downloader-args", "aria2c:-x 8 -k 1M")
+            }
+
+            if (item.mediaKind == MediaKind.AUDIO) {
+                addOption("-x")
+                addOption("--audio-format", item.formatExtension.ifBlank { "mp3" })
+                addOption("--audio-quality", "0")
+                addOption("--embed-thumbnail")
+                addOption("--add-metadata")
+            } else {
+                val selector = item.ytDlpFormatSelector?.takeIf { it.isNotBlank() }
+                    ?: "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best"
+                addOption("-f", selector)
+                addOption("--merge-output-format", "mp4")
+            }
+        }
+
+        var lastEmit = 0L
+        var estimatedTotalBytes = item.totalBytes
+        var lastSpeed = ""
+
+        val response = YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, line ->
+            if (canceledIds.contains(item.id) || pausedIds.contains(item.id)) return@execute
+
+            val isMerging = line.contains("[Merger]", ignoreCase = true) ||
+                line.contains("[ExtractAudio]", ignoreCase = true) ||
+                line.contains("[EmbedThumbnail]", ignoreCase = true) ||
+                line.contains("Merging formats", ignoreCase = true)
+
+            speedRegex.find(line)?.groupValues?.getOrNull(1)?.let {
+                lastSpeed = it
+            }
+
+            totalSizeRegex.find(line)?.let { m ->
+                val num = m.groupValues[1].toDoubleOrNull() ?: 0.0
+                val unit = m.groupValues[2].uppercase()
+                val multiplier = when {
+                    unit.startsWith("G") -> 1024L * 1024L * 1024L
+                    unit.startsWith("M") -> 1024L * 1024L
+                    unit.startsWith("K") -> 1024L
+                    else -> 1L
+                }
+                val parsed = (num * multiplier).toLong()
+                if (parsed > estimatedTotalBytes) estimatedTotalBytes = parsed
+            }
+
+            val now = System.currentTimeMillis()
+            if (isMerging || now - lastEmit >= 400L) {
+                lastEmit = now
+                val normProgress = if (progress >= 0f) (progress / 100f).coerceIn(0f, 1f) else 0f
+                val downloadedBytes = if (estimatedTotalBytes > 0L) {
+                    (estimatedTotalBytes * normProgress).toLong()
+                } else 0L
+                val status = if (isMerging) DownloadStatus.MERGING else DownloadStatus.DOWNLOADING
+
+                serviceScope.launch {
+                    app.downloadRepository.updateProgress(
+                        id = item.id,
+                        status = status,
+                        progress = normProgress,
+                        downloadedBytes = downloadedBytes,
+                        totalBytes = estimatedTotalBytes,
+                        speedText = if (isMerging) "" else lastSpeed,
+                        etaSeconds = if (isMerging) -1L else etaInSeconds
+                    )
+                    notificationHelper.notifyItemProgress(
+                        item.copy(
+                            status = status,
+                            progress = normProgress,
+                            downloadedBytes = downloadedBytes,
+                            totalBytes = estimatedTotalBytes,
+                            speedText = if (isMerging) "" else lastSpeed,
+                            etaSeconds = if (isMerging) -1L else etaInSeconds
+                        )
+                    )
+                }
+            }
+        }
+
+        if (canceledIds.contains(item.id) || pausedIds.contains(item.id)) return
+
+        if (response.exitCode != 0) {
+            throw IllegalStateException(
+                response.err.ifBlank { response.out }.ifBlank { "yt-dlp exited with code ${response.exitCode}" }
+            )
+        }
+
+        val resolvedFile = findDownloadedFile(outputDir, item.formatExtension, startTimeMs)
+        if (resolvedFile != null) {
+            completeItem(item, resolvedFile)
+        } else {
+            throw IllegalStateException("Download completed but output file could not be located.")
+        }
+    }
+
+    private suspend fun completeItem(item: DownloadItem, file: File) {
+        val size = file.length()
+        FileActions.scanMediaFile(applicationContext, file)
+        app.downloadRepository.markCompleted(item.id, file.absolutePath, size)
+        notificationHelper.notifyCompleted(
+            item.copy(
+                status = DownloadStatus.COMPLETED,
+                progress = 1f,
+                filePath = file.absolutePath,
+                totalBytes = size,
+                downloadedBytes = size
+            )
+        )
+    }
+
+    private fun findDownloadedFile(dir: File, expectedExt: String, sinceMs: Long): File? {
+        val files = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
+            .orEmpty()
+        return files
+            .filter { it.lastModified() >= sinceMs }
+            .sortedWith(
+                compareByDescending<File> { it.extension.equals(expectedExt, ignoreCase = true) }
+                    .thenByDescending { it.lastModified() }
+            )
+            .firstOrNull()
+    }
+
+    private fun pauseDownload(id: Long) {
+        pausedIds.add(id)
+        processIds[id]?.let { pid ->
+            runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
+        }
+        activeJobs[id]?.cancel()
+        serviceScope.launch {
+            app.downloadRepository.updateStatus(id, DownloadStatus.PAUSED)
+            app.downloadRepository.getById(id)?.let {
+                notificationHelper.notifyItemProgress(it.copy(status = DownloadStatus.PAUSED))
+            }
+        }
+    }
+
+    private fun resumeDownload(id: Long) {
+        pausedIds.remove(id)
+        canceledIds.remove(id)
+        launchDownload(id)
+    }
+
+    private fun cancelDownload(id: Long) {
+        canceledIds.add(id)
+        processIds[id]?.let { pid ->
+            runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
+        }
+        activeJobs[id]?.cancel()
+        notificationHelper.cancelNotification(id)
+        serviceScope.launch {
+            app.downloadRepository.updateStatus(id, DownloadStatus.CANCELED)
+        }
+    }
+
+    private fun maybeStopService() {
+        if (activeJobs.isEmpty()) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        processIds.values.forEach { pid ->
+            runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
+        }
+        serviceScope.cancel()
+    }
+
+    companion object {
+        private const val TAG = "DownloadService"
+
+        const val ACTION_ENQUEUE = "com.linkdrop.app.action.ENQUEUE"
+        const val ACTION_PAUSE = "com.linkdrop.app.action.PAUSE"
+        const val ACTION_RESUME = "com.linkdrop.app.action.RESUME"
+        const val ACTION_CANCEL = "com.linkdrop.app.action.CANCEL"
+        const val ACTION_RETRY = "com.linkdrop.app.action.RETRY"
+
+        const val EXTRA_DOWNLOAD_ID = "extra_download_id"
+
+        fun enqueue(context: Context, downloadId: Long) {
+            val intent = Intent(context, DownloadService::class.java).apply {
+                action = ACTION_ENQUEUE
+                putExtra(EXTRA_DOWNLOAD_ID, downloadId)
+            }
+            context.startForegroundService(intent)
+        }
+
+        fun pause(context: Context, downloadId: Long) {
+            val intent = Intent(context, DownloadService::class.java).apply {
+                action = ACTION_PAUSE
+                putExtra(EXTRA_DOWNLOAD_ID, downloadId)
+            }
+            context.startService(intent)
+        }
+
+        fun resume(context: Context, downloadId: Long) {
+            val intent = Intent(context, DownloadService::class.java).apply {
+                action = ACTION_RESUME
+                putExtra(EXTRA_DOWNLOAD_ID, downloadId)
+            }
+            context.startForegroundService(intent)
+        }
+
+        fun cancel(context: Context, downloadId: Long) {
+            val intent = Intent(context, DownloadService::class.java).apply {
+                action = ACTION_CANCEL
+                putExtra(EXTRA_DOWNLOAD_ID, downloadId)
+            }
+            context.startService(intent)
+        }
+    }
+}

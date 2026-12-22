@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">LinkDrop</string>
+    <string name="notification_channel_name">Media Downloads</string>
+    <string name="notification_channel_desc">Shows live progress for active LinkDrop downloads</string>
+    <string name="tile_subtitle">Paste &amp; Download</string>
+</resources>

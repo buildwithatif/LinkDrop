@@ -1,0 +1,149 @@
+package com.linkdrop.app.ui.share
+
+import android.app.Application
+import android.widget.Toast
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.linkdrop.app.LinkDropApplication
+import com.linkdrop.app.domain.model.DefaultVideoQuality
+import com.linkdrop.app.domain.model.DownloadItem
+import com.linkdrop.app.domain.model.DownloadStatus
+import com.linkdrop.app.domain.model.MediaFormatOption
+import com.linkdrop.app.domain.model.MediaKind
+import com.linkdrop.app.domain.model.MediaMetadata
+import com.linkdrop.app.domain.model.SourcePlatform
+import com.linkdrop.app.domain.model.UserPreferences
+import com.linkdrop.app.service.DownloadService
+import com.linkdrop.app.ui.components.SheetUiState
+import com.linkdrop.app.util.Formatters
+import com.linkdrop.app.util.UrlParser
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class ShareViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as LinkDropApplication
+
+    val preferences: StateFlow<UserPreferences> = app.settingsDataStore
+        .preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences())
+
+    private val _sheetState = MutableStateFlow<SheetUiState>(SheetUiState.Idle)
+    val sheetState: StateFlow<SheetUiState> = _sheetState.asStateFlow()
+
+    private val _finishEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val finishEvent: SharedFlow<Unit> = _finishEvent.asSharedFlow()
+
+    private var fetchJob: Job? = null
+
+    fun processSharedText(rawText: String?) {
+        val cleaned = UrlParser.extractFirstUrl(rawText)
+        if (cleaned == null) {
+            Toast.makeText(app, "No valid link found in shared text", Toast.LENGTH_SHORT).show()
+            _finishEvent.tryEmit(Unit)
+            return
+        }
+
+        viewModelScope.launch {
+            val prefs = app.settingsDataStore.current()
+            if (prefs.autoDownloadMode) {
+                enqueueAutoDownload(cleaned, prefs.defaultVideoQuality)
+                return@launch
+            }
+            resolveForSheet(cleaned, prefs.fastDownloadEnabled, prefs.defaultVideoQuality)
+        }
+    }
+
+    fun retry(url: String) {
+        viewModelScope.launch {
+            val prefs = app.settingsDataStore.current()
+            resolveForSheet(url, prefs.fastDownloadEnabled, prefs.defaultVideoQuality)
+        }
+    }
+
+    private suspend fun enqueueAutoDownload(url: String, quality: DefaultVideoQuality) {
+        val platform = SourcePlatform.fromUrl(url)
+        val selector = when (quality) {
+            DefaultVideoQuality.Q_360P -> "bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/best[height<=360]/best"
+            DefaultVideoQuality.Q_480P -> "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480]/best"
+            DefaultVideoQuality.Q_720P -> "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720]/best"
+            DefaultVideoQuality.Q_1080P -> "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080]/best"
+            DefaultVideoQuality.Q_BEST -> "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
+        }
+        val item = DownloadItem(
+            sourceUrl = url,
+            title = "${platform.displayName} Video",
+            platform = platform,
+            formatLabel = quality.label,
+            formatExtension = "mp4",
+            mediaKind = MediaKind.VIDEO,
+            ytDlpFormatSelector = selector,
+            status = DownloadStatus.QUEUED
+        )
+        val id = app.downloadRepository.enqueueQuick(item)
+        DownloadService.enqueue(app, id)
+        Toast.makeText(app, "Auto-downloading ${quality.label}...", Toast.LENGTH_SHORT).show()
+        _finishEvent.tryEmit(Unit)
+    }
+
+    private fun resolveForSheet(
+        url: String,
+        fastDownloadEnabled: Boolean,
+        preferredQuality: DefaultVideoQuality
+    ) {
+        _sheetState.value = SheetUiState.Loading(url)
+        fetchJob?.cancel()
+        fetchJob = viewModelScope.launch {
+            val result = app.extractorRouter.resolve(url)
+            result.onSuccess { meta ->
+                if (fastDownloadEnabled) {
+                    val match = pickPreferredFormat(meta, preferredQuality)
+                    if (match != null) {
+                        enqueueAndFinish(meta, match)
+                        return@onSuccess
+                    }
+                }
+                _sheetState.value = SheetUiState.Ready(meta)
+            }.onFailure { err ->
+                _sheetState.value = SheetUiState.Error(
+                    url = url,
+                    message = Formatters.humanReadableError(err.message)
+                )
+            }
+        }
+    }
+
+    private fun pickPreferredFormat(
+        metadata: MediaMetadata,
+        preferredQuality: DefaultVideoQuality
+    ): MediaFormatOption? {
+        val videoFormats = metadata.formats.filter { it.kind == MediaKind.VIDEO }
+        if (videoFormats.isEmpty()) return metadata.formats.firstOrNull()
+        val maxH = preferredQuality.maxHeight ?: return videoFormats.maxByOrNull { it.height ?: 0 }
+        return videoFormats.firstOrNull { it.height != null && it.height == maxH }
+            ?: videoFormats.filter { (it.height ?: 0) <= maxH }.maxByOrNull { it.height ?: 0 }
+            ?: videoFormats.firstOrNull()
+    }
+
+    fun setFastDownloadEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            app.settingsDataStore.setFastDownloadEnabled(enabled)
+        }
+    }
+
+    fun enqueueAndFinish(metadata: MediaMetadata, option: MediaFormatOption) {
+        viewModelScope.launch {
+            val id = app.downloadRepository.enqueue(metadata, option)
+            DownloadService.enqueue(app, id)
+            Toast.makeText(app, "LinkDrop: Downloading ${option.label}", Toast.LENGTH_SHORT).show()
+            _finishEvent.tryEmit(Unit)
+        }
+    }
+}
