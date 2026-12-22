@@ -31,6 +31,8 @@ class SettingsDataStore(private val context: Context) {
         val FAST_DOWNLOAD_ENABLED = booleanPreferencesKey("fast_download_enabled")
         val AUTO_DOWNLOAD_MODE = booleanPreferencesKey("auto_download_mode")
         val AUTO_UPDATE_YTDLP = booleanPreferencesKey("auto_update_ytdlp")
+        val CHECK_APP_UPDATES = booleanPreferencesKey("check_app_updates")
+        val SMART_FOLDERS = booleanPreferencesKey("smart_folders")
         val TURBO_ARIA2C_ENABLED = booleanPreferencesKey("turbo_aria2c_enabled")
         val CONCURRENT_FRAGMENTS = intPreferencesKey("concurrent_fragments")
         val MAX_CONCURRENT_DOWNLOADS = intPreferencesKey("max_concurrent_downloads")
@@ -59,10 +61,12 @@ class SettingsDataStore(private val context: Context) {
                 fastDownloadEnabled = prefs[Keys.FAST_DOWNLOAD_ENABLED] ?: false,
                 autoDownloadMode = prefs[Keys.AUTO_DOWNLOAD_MODE] ?: false,
                 autoUpdateYtDlp = prefs[Keys.AUTO_UPDATE_YTDLP] ?: true,
+                checkAppUpdates = prefs[Keys.CHECK_APP_UPDATES] ?: true,
+                smartFolders = prefs[Keys.SMART_FOLDERS] ?: true,
                 turboAria2cEnabled = prefs[Keys.TURBO_ARIA2C_ENABLED] ?: false,
                 concurrentFragments = (prefs[Keys.CONCURRENT_FRAGMENTS] ?: 8).coerceIn(1, 16),
                 maxConcurrentDownloads = (prefs[Keys.MAX_CONCURRENT_DOWNLOADS] ?: 2).coerceIn(1, 4),
-                includePlaylists = prefs[Keys.INCLUDE_PLAYLISTS] ?: false,
+                includePlaylists = prefs[Keys.INCLUDE_PLAYLISTS] ?: true,
                 cobaltApiUrl = prefs[Keys.COBALT_API_URL].orEmpty(),
                 cobaltApiKey = prefs[Keys.COBALT_API_KEY].orEmpty(),
                 ytDlpVersion = prefs[Keys.YTDLP_VERSION] ?: "Bundled",
@@ -94,6 +98,14 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setAutoUpdateYtDlp(enabled: Boolean) {
         context.linkDropDataStore.edit { it[Keys.AUTO_UPDATE_YTDLP] = enabled }
+    }
+
+    suspend fun setCheckAppUpdates(enabled: Boolean) {
+        context.linkDropDataStore.edit { it[Keys.CHECK_APP_UPDATES] = enabled }
+    }
+
+    suspend fun setSmartFolders(enabled: Boolean) {
+        context.linkDropDataStore.edit { it[Keys.SMART_FOLDERS] = enabled }
     }
 
     suspend fun setTurboAria2cEnabled(enabled: Boolean) {

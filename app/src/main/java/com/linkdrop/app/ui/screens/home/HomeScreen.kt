@@ -2,13 +2,12 @@ package com.linkdrop.app.ui.screens.home
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,13 +29,12 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,7 +50,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +62,7 @@ import com.linkdrop.app.ui.components.ActiveDownloadCard
 import com.linkdrop.app.ui.components.CompletedDownloadCard
 import com.linkdrop.app.ui.components.FailedDownloadCard
 import com.linkdrop.app.ui.components.FormatSheetContent
+import com.linkdrop.app.ui.theme.StatusLive
 import com.linkdrop.app.ui.theme.TabularLabelStyle
 import com.linkdrop.app.util.FileActions
 
@@ -82,15 +80,16 @@ fun HomeScreen(
     val recent by viewModel.recentDownloads.collectAsState()
     val prefs by viewModel.preferences.collectAsState()
     val engineState by viewModel.engineUpdateState.collectAsState()
+    val appUpdate by viewModel.availableAppUpdate.collectAsState()
     val sheetState by viewModel.sheetState.collectAsState()
     val isSheetVisible by viewModel.isSheetVisible.collectAsState()
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // Minimal OLED wordmark + live engine status dot
+        // Ultra-minimal header
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -102,33 +101,29 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.weight(1f))
-                val dotColor = when {
-                    engineState is EngineUpdateState.Checking -> MaterialTheme.colorScheme.tertiary
-                    prefs.ytDlpVersion.startsWith("2025.") || prefs.ytDlpVersion == "Bundled" -> MaterialTheme.colorScheme.error
-                    else -> MaterialTheme.colorScheme.primary
-                }
-                val pillText = when (engineState) {
-                    is EngineUpdateState.Checking -> "Updating…"
-                    else -> prefs.ytDlpVersion
-                }
+                val isUpdating = engineState is EngineUpdateState.Checking
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
                         .clickable(onClick = onNavigateToSettings)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                        .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(6.dp)
+                            .size(5.dp)
                             .clip(CircleShape)
-                            .background(dotColor)
+                            .background(
+                                when {
+                                    isUpdating -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    prefs.ytDlpVersion.startsWith("2025.") || prefs.ytDlpVersion == "Bundled" ->
+                                        MaterialTheme.colorScheme.error
+                                    else -> StatusLive
+                                }
+                            )
                     )
                     Text(
-                        text = pillText,
+                        text = if (isUpdating) "updating" else prefs.ytDlpVersion,
                         style = TabularLabelStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -136,118 +131,63 @@ fun HomeScreen(
             }
         }
 
-        // Slim hairline clipboard strip (no loud giant blue card)
-        item {
-            AnimatedVisibility(
-                visible = clipboardUrl != null,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                clipboardUrl?.let { detectedUrl ->
-                    val platform = SourcePlatform.fromUrl(detectedUrl)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                            .border(
-                                1.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                                RoundedCornerShape(12.dp)
-                            )
-                            .clickable { viewModel.fetchUrl(detectedUrl) }
-                            .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Clipboard • ${platform.displayName}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = detectedUrl,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text(
-                            text = "Fetch",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                        IconButton(
-                            onClick = viewModel::dismissClipboardCard,
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Clear,
-                                contentDescription = "Dismiss",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Unified precision URL composer bar
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+        // Subtle in-app update notice (only shown when newer GitHub release exists)
+        appUpdate?.let { release ->
+            item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.background)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .clickable {
+                            val target = release.apkDownloadUrl ?: release.releaseUrl
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+                            }
+                        }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Update available · ${release.tagName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "Download →",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+        }
+
+        // Clean borderless URL composer with generous spacing
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Link,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
                     Box(modifier = Modifier.weight(1f)) {
                         if (urlInput.isEmpty()) {
                             Text(
-                                text = "Paste YouTube, Instagram, X, or any URL",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = "Paste a link…",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                             )
                         }
                         BasicTextField(
                             value = urlInput,
                             onValueChange = viewModel::onUrlInputChange,
                             singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            textStyle = MaterialTheme.typography.titleLarge.copy(
                                 color = MaterialTheme.colorScheme.onSurface
                             ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Uri,
                                 imeAction = ImeAction.Go
@@ -259,31 +199,38 @@ fun HomeScreen(
                         )
                     }
                     if (urlInput.isNotEmpty()) {
-                        Icon(
-                            imageVector = Icons.Rounded.Clear,
-                            contentDescription = "Clear",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable(onClick = viewModel::clearInput)
-                        )
+                        IconButton(onClick = viewModel::clearInput, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                Icons.Rounded.Clear,
+                                contentDescription = "Clear",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     } else {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentPaste,
-                            contentDescription = "Paste",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    val pasted = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
-                                    if (!pasted.isNullOrBlank()) {
-                                        viewModel.onUrlInputChange(pasted.trim())
-                                    }
+                        IconButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                val pasted = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                                if (!pasted.isNullOrBlank()) {
+                                    viewModel.onUrlInputChange(pasted.trim())
                                 }
-                        )
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.ContentPaste,
+                                contentDescription = "Paste",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Spacer(modifier = Modifier.height(2.dp))
 
                 Button(
                     onClick = {
@@ -299,47 +246,86 @@ fun HomeScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp),
+                        .height(48.dp),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     )
                 ) {
-                    Icon(Icons.Rounded.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (urlInput.isBlank()) "Paste & Fetch" else "Fetch Media",
+                        text = if (urlInput.isBlank()) "Paste & Fetch" else "Fetch",
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
 
-                Text(
-                    text = "Ad-free • Zero-login • Share directly from any app to open the floating sheet",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                )
+                // Quiet clipboard suggestion line
+                AnimatedVisibility(
+                    visible = clipboardUrl != null,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    clipboardUrl?.let { detectedUrl ->
+                        val platform = SourcePlatform.fromUrl(detectedUrl)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.fetchUrl(detectedUrl) }
+                                .padding(top = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Copied · ${platform.displayName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = detectedUrl,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "×",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .clickable(onClick = viewModel::dismissClipboardCard)
+                                    .padding(horizontal = 4.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        // Recent Downloads (or clean quiet empty hint)
+        // Quiet hairline-divided recent list
         if (recent.isNotEmpty()) {
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
+                        .padding(top = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Recent",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "RECENT",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = onNavigateToDownloads) {
-                        Text("View all", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = "All",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
 
             items(recent, key = { it.id }) { item ->
@@ -376,7 +362,7 @@ fun HomeScreen(
             onDismissRequest = viewModel::dismissSheet,
             sheetState = modalState,
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
         ) {
             FormatSheetContent(
                 state = sheetState,
@@ -384,6 +370,7 @@ fun HomeScreen(
                 preferredVideoLabel = prefs.defaultVideoQuality.label,
                 onToggleFastDownload = viewModel::setFastDownloadEnabled,
                 onSelectFormat = viewModel::enqueueFormat,
+                onSelectPlaylist = viewModel::enqueuePlaylist,
                 onQuickDownload = viewModel::quickDownload,
                 onRetry = viewModel::fetchUrl,
                 onUpdateEngine = viewModel::updateEngineFromSheet,

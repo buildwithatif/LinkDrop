@@ -43,21 +43,34 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
+      - name: Decode optional release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.LINKDROP_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/linkdrop-release.jks"
+            echo "LINKDROP_KEYSTORE_PATH=$RUNNER_TEMP/linkdrop-release.jks" >> "$GITHUB_ENV"
+          fi
+
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Build arm64-v8a Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+      - name: Build R8-shrunk arm64-v8a Release APK
+        env:
+          LINKDROP_KEYSTORE_PASSWORD: ${{ secrets.LINKDROP_KEYSTORE_PASSWORD }}
+          LINKDROP_KEY_ALIAS: ${{ secrets.LINKDROP_KEY_ALIAS }}
+          LINKDROP_KEY_PASSWORD: ${{ secrets.LINKDROP_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon
 
       - name: Prepare APK asset
         id: apk
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$GITHUB_REF" != refs/tags/* ]]; then
-            TAG="v1.1.0"
+            TAG="v1.2.0"
           fi
-          OUT="LinkDrop-${TAG}-arm64-v8a-debug.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$OUT"
+          OUT="LinkDrop-${TAG}-arm64-v8a-release.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$OUT"
           SHA=$(sha256sum "$OUT" | awk '{print $1}')
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "file=$OUT" >> "$GITHUB_OUTPUT"
@@ -67,7 +80,7 @@ jobs:
       - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LinkDrop-arm64-v8a-debug-apk
+          name: LinkDrop-arm64-v8a-release-apk
           path: ${{ steps.apk.outputs.file }}
           retention-days: 90
 
@@ -79,15 +92,16 @@ jobs:
           SHA256: ${{ steps.apk.outputs.sha256 }}
         run: |
           cat <<'EOF' > release-notes.md
-          Automated build of **LinkDrop v1.1.0** — ad-free, 100% zero-login Android media downloader (minSdk 29, targetSdk 35, `arm64-v8a`).
+          **LinkDrop v1.2.0** — minimalist, ad-free, 100% zero-login Android media downloader (`minSdk 29`, `targetSdk 35`, `arm64-v8a`, R8-shrunk release build).
 
-          ### What's New in v1.1.0
-          - **OLED Dark + Signal Green UI overhaul**: True `#09090B` OLED canvas, crisp hairline borders, tabular stats (`tnum`), compact Share Sheet with `Video | Audio` underline tabs, live extraction status, and **Quick Download** button (no more giant shimmer box or AI-slop cards). Opt-in Light, System, and Material You modes in Settings.
-          - **Reliable Downloads (YTDLnis/Seal 2026 fixes)**: Replaced default `aria2c` with native `yt-dlp -N 8` (eliminates Android 15/16 SSL/TLS `cert.pem` failures), added automatic `aria2c -> native` and `outdated -> NIGHTLY update + retry` fallbacks, removed broken mobile Chrome UA override, and added `CompletableDeferred` init gate.
-          - **Auto-update `yt-dlp` on launch**: Silently updates the bundled `2025.11.12` binary to `NIGHTLY` in the background.
-          - **Fast Direct Downloads**: Streams progressive MP4 / M4A directly via OkHttp when resolved by NewPipe/Embed (zero Python/`libqjs.so` cold-start overhead), falling back to `yt-dlp` on 403.
-          - **Faster Instagram Reels**: Races `/embed/captioned/` against Cobalt before `yt-dlp`, with redirect resolution and fast `3.5s` WebView login-abort.
-          - **Real Error Reporting**: Extracts actual `ERROR:` lines instead of hiding them behind `WARNING:` lines, with expandable monospace error log + Copy Log on failed items.
+          ### What's New in v1.2.0
+          - **Minimalist Monochrome UI**: Pure `#000000` OLED black & crisp `#FFFFFF` light themes, hairline dividers, zero card clutter, and tabular numbers (plus System & Material You Dynamic options in Settings).
+          - **R8-Shrunk Release APK**: Dramatically smaller download (~half the size of v1.1.0 debug) with full ProGuard rules for `youtubedl-android`, `NewPipeExtractor`, Room, OkHttp, Coil 3, and Kotlinx Serialization.
+          - **Playlist Selection Sheet**: Share a YouTube playlist or SoundCloud set to pick individual tracks (`All` / `None`), pick quality, and batch enqueue.
+          - **Subtitles & Trim Range**: Collapsible drawer inside the Share Sheet for `--embed-subs` (EN) and `--download-sections` start/end clips.
+          - **Smart Folders**: Automatically saves videos to `Movies/LinkDrop/` and audio to `Music/LinkDrop/` (shows straight in Samsung Gallery & Samsung Music). Toggle back to `Downloads/LinkDrop/` anytime in Settings.
+          - **In-App Update Checker**: Privacy-friendly GitHub Releases version check with one-tap download link.
+          - **GPL-3.0 License**: Added official `LICENSE` file for full open-source compliance.
           EOF
           echo "" >> release-notes.md
           echo "**SHA-256**: \`$SHA256\`" >> release-notes.md
@@ -96,6 +110,6 @@ jobs:
             gh release upload "$TAG" "$APK_FILE" --clobber
           else
             gh release create "$TAG" "$APK_FILE" \
-              --title "LinkDrop $TAG (arm64-v8a Debug APK)" \
+              --title "LinkDrop $TAG (arm64-v8a Release APK)" \
               --notes-file release-notes.md
           fi

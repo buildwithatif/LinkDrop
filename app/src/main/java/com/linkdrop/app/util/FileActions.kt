@@ -11,15 +11,38 @@ import androidx.core.content.FileProvider
 import java.io.File
 
 object FileActions {
-    fun getDownloadDirectory(): File {
+    fun getDownloadDirectory(
+        mediaKind: com.linkdrop.app.domain.model.MediaKind = com.linkdrop.app.domain.model.MediaKind.VIDEO,
+        useSmartFolders: Boolean = false
+    ): File {
+        val baseType = if (useSmartFolders) {
+            if (mediaKind == com.linkdrop.app.domain.model.MediaKind.AUDIO) {
+                Environment.DIRECTORY_MUSIC
+            } else {
+                Environment.DIRECTORY_MOVIES
+            }
+        } else {
+            Environment.DIRECTORY_DOWNLOADS
+        }
         val dir = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            Environment.getExternalStoragePublicDirectory(baseType),
             "LinkDrop"
         )
         if (!dir.exists()) {
             dir.mkdirs()
         }
         return dir
+    }
+
+    fun folderDisplayLabel(
+        mediaKind: com.linkdrop.app.domain.model.MediaKind,
+        useSmartFolders: Boolean
+    ): String {
+        return when {
+            !useSmartFolders -> "Downloads/LinkDrop"
+            mediaKind == com.linkdrop.app.domain.model.MediaKind.AUDIO -> "Music/LinkDrop"
+            else -> "Movies/LinkDrop"
+        }
     }
 
     fun scanMediaFile(context: Context, file: File) {

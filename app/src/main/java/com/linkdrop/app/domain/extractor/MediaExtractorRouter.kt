@@ -44,6 +44,15 @@ class MediaExtractorRouter(
 
         // Tier 1: Fast-Path (YouTube / SoundCloud) via NewPipeExtractor (<1s)
         if (newPipeClient.canHandle(platform)) {
+            if (prefs.includePlaylists && newPipeClient.isLikelyPlaylistUrl(resolvedUrl)) {
+                onStatus("Loading playlist…")
+                val playlistResult = withTimeoutOrNull(10_000L) {
+                    runCatching { newPipeClient.extractPlaylist(resolvedUrl, platform) }.getOrNull()
+                }
+                if (playlistResult != null && playlistResult.playlistEntries.isNotEmpty()) {
+                    return@withContext Result.success(playlistResult)
+                }
+            }
             onStatus("Fast-path (${platform.displayName})…")
             val fastResult = withTimeoutOrNull(8_000L) {
                 runCatching { newPipeClient.extract(resolvedUrl, platform) }.getOrNull()

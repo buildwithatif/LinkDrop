@@ -4,9 +4,11 @@ import com.linkdrop.app.domain.model.ExtractionTier
 import com.linkdrop.app.domain.model.MediaFormatOption
 import com.linkdrop.app.domain.model.MediaKind
 import com.linkdrop.app.domain.model.MediaMetadata
+import com.linkdrop.app.domain.model.PlaylistEntry
 import com.linkdrop.app.domain.model.SourcePlatform
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.VideoStream
 import kotlin.math.max
 
@@ -14,6 +16,110 @@ class NewPipeExtractorClient {
 
     fun canHandle(platform: SourcePlatform): Boolean {
         return platform == SourcePlatform.YOUTUBE || platform == SourcePlatform.SOUNDCLOUD
+    }
+
+    fun isLikelyPlaylistUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return (lower.contains("youtube.com/playlist") && lower.contains("list=")) ||
+            (lower.contains("list=") && !lower.contains("watch?v=") && !lower.contains("youtu.be/")) ||
+            lower.contains("soundcloud.com/") && lower.contains("/sets/")
+    }
+
+    fun extractPlaylist(url: String, platform: SourcePlatform): MediaMetadata {
+        val service = when (platform) {
+            SourcePlatform.YOUTUBE -> ServiceList.YouTube
+            SourcePlatform.SOUNDCLOUD -> ServiceList.SoundCloud
+            else -> NewPipe.getServiceByUrl(url)
+        }
+        val extractor = service.getPlaylistExtractor(url)
+        extractor.fetchPage()
+
+        val title = extractor.name?.takeIf { it.isNotBlank() } ?: "Playlist"
+        val uploader = runCatching { extractor.uploaderName }.getOrNull()
+        val thumb = runCatching {
+            extractor.thumbnails.maxByOrNull { it.width * it.height }?.url
+        }.getOrNull()
+
+        val entries = extractor.initialPage.items
+            .filterIsInstance<StreamInfoItem>()
+            .take(50)
+            .mapIndexed { idx, item ->
+                val itemThumb = runCatching {
+                    item.thumbnails.maxByOrNull { it.width * it.height }?.url
+                }.getOrNull()
+                PlaylistEntry(
+                    id = "${idx}_${item.url.hashCode()}",
+                    url = item.url,
+                    title = item.name?.takeIf { it.isNotBlank() } ?: "Track ${idx + 1}",
+                    durationSeconds = max(0L, item.duration),
+                    thumbnailUrl = itemThumb
+                )
+            }
+
+        if (entries.isEmpty()) {
+            throw IllegalStateException("Playlist appears empty or unavailable.")
+        }
+
+        val formats = listOf(
+            MediaFormatOption(
+                id = "pl_1080",
+                label = "1080p",
+                subLabel = "MP4",
+                kind = MediaKind.VIDEO,
+                extension = "mp4",
+                height = 1080,
+                ytDlpFormatSelector = "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080]/best",
+                isBestDefault = true
+            ),
+            MediaFormatOption(
+                id = "pl_720",
+                label = "720p",
+                subLabel = "MP4",
+                kind = MediaKind.VIDEO,
+                extension = "mp4",
+                height = 720,
+                ytDlpFormatSelector = "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720]/best"
+            ),
+            MediaFormatOption(
+                id = "pl_480",
+                label = "480p",
+                subLabel = "MP4",
+                kind = MediaKind.VIDEO,
+                extension = "mp4",
+                height = 480,
+                ytDlpFormatSelector = "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480]/best"
+            ),
+            MediaFormatOption(
+                id = "pl_mp3",
+                label = "MP3 320k",
+                subLabel = "Audio",
+                kind = MediaKind.AUDIO,
+                extension = "mp3",
+                ytDlpFormatSelector = "bestaudio/best"
+            ),
+            MediaFormatOption(
+                id = "pl_m4a",
+                label = "M4A Best",
+                subLabel = "Audio",
+                kind = MediaKind.AUDIO,
+                extension = "m4a",
+                ytDlpFormatSelector = "bestaudio[ext=m4a]/bestaudio/best"
+            )
+        )
+
+        return MediaMetadata(
+            originalUrl = url,
+            cleanedUrl = url,
+            title = title,
+            uploader = uploader,
+            thumbnailUrl = thumb ?: entries.firstOrNull()?.thumbnailUrl,
+            durationSeconds = 0L,
+            platform = platform,
+            extractionTier = ExtractionTier.FAST_PATH,
+            formats = formats,
+            isPlaylist = true,
+            playlistEntries = entries
+        )
     }
 
     fun extract(url: String, platform: SourcePlatform): MediaMetadata {
@@ -51,11 +157,10 @@ class NewPipeExtractorClient {
 
         val formats = mutableListOf<MediaFormatOption>()
 
-        // Audio options: M4A uses NewPipe's direct URL for instant zero-Python download
         formats += MediaFormatOption(
             id = "audio_m4a_best",
             label = "M4A Best",
-            subLabel = "Direct • Fast",
+            subLabel = "Direct",
             kind = MediaKind.AUDIO,
             extension = "m4a",
             fileSizeBytes = estimatedAudioBytes,
@@ -107,7 +212,7 @@ class NewPipeExtractorClient {
             TierBucket("v_480", "480p", "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480][ext=mp4]/best[height<=480]/best", 400..599),
             TierBucket("v_720", "720p", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[height<=720]/best", 600..899),
             TierBucket("v_1080", "1080p", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[height<=1080]/best", 900..1299),
-            TierBucket("v_best", "1440p/4K", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best", 1300..10000)
+            TierBucket("v_best", "4K Best", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best", 1300..10000)
         )
 
         val result = mutableListOf<MediaFormatOption>()
@@ -136,7 +241,7 @@ class NewPipeExtractorClient {
             result += MediaFormatOption(
                 id = bucket.id,
                 label = bucket.label,
-                subLabel = if (isProgressive) "MP4 • Direct" else "MP4",
+                subLabel = if (isProgressive) "Direct" else "MP4",
                 kind = MediaKind.VIDEO,
                 extension = "mp4",
                 height = preferred.height,
@@ -170,7 +275,7 @@ class NewPipeExtractorClient {
                 ),
                 MediaFormatOption(
                     id = "v_best",
-                    label = "Best MP4",
+                    label = "4K Best",
                     subLabel = "MP4",
                     kind = MediaKind.VIDEO,
                     extension = "mp4",

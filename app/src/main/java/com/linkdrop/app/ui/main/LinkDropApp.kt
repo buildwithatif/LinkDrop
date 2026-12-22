@@ -108,8 +108,8 @@ fun LinkDropApp(
                 ) {
                     MainTab.entries.forEach { tab ->
                         val selected = currentTab == tab
-                        val tint = if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
+                        val tint = if (selected) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                         Column(
                             modifier = Modifier
                                 .clickable(
@@ -117,7 +117,7 @@ fun LinkDropApp(
                                     indication = null,
                                     onClick = { currentTab = tab }
                                 )
-                                .padding(horizontal = 20.dp, vertical = 4.dp),
+                                .padding(horizontal = 24.dp, vertical = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
@@ -126,24 +126,16 @@ fun LinkDropApp(
                                     imageVector = tab.icon,
                                     contentDescription = tab.label,
                                     tint = tint,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(21.dp)
                                 )
                                 if (tab == MainTab.DOWNLOADS && activeCount > 0) {
                                     Box(
                                         modifier = Modifier
-                                            .offset(x = 6.dp, y = (-3).dp)
-                                            .size(15.dp)
+                                            .offset(x = 5.dp, y = (-2).dp)
+                                            .size(6.dp)
                                             .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "$activeCount",
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimary
-                                        )
-                                    }
+                                            .background(com.linkdrop.app.ui.theme.StatusLive)
+                                    )
                                 }
                             }
                             Text(

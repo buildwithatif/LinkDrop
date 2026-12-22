@@ -4,7 +4,7 @@ enum class ExtractionTier(val label: String) {
     FAST_PATH("Fast-Path"),
     YT_DLP("yt-dlp"),
     COBALT_API("Cobalt API"),
-    PUBLIC_EMBED("Open Graph"),
+    PUBLIC_EMBED("Embed"),
     WEBVIEW_SNIFF("Public Stream")
 }
 
@@ -37,5 +37,30 @@ data class MediaMetadata(
     val platform: SourcePlatform,
     val extractionTier: ExtractionTier,
     val formats: List<MediaFormatOption>,
-    val isPlaylist: Boolean = false
+    val isPlaylist: Boolean = false,
+    val playlistEntries: List<PlaylistEntry> = emptyList()
 )
+
+data class PlaylistEntry(
+    val id: String,
+    val url: String,
+    val title: String,
+    val durationSeconds: Long = 0L,
+    val thumbnailUrl: String? = null
+)
+
+data class DownloadOptions(
+    val embedSubtitles: Boolean = false,
+    val trimStart: String = "",
+    val trimEnd: String = ""
+) {
+    val hasTrim: Boolean
+        get() = trimStart.isNotBlank() || trimEnd.isNotBlank()
+
+    fun toYtDlpSection(): String? {
+        if (!hasTrim) return null
+        val start = trimStart.trim().ifBlank { "0" }
+        val end = trimEnd.trim().ifBlank { "inf" }
+        return "*$start-$end"
+    }
+}

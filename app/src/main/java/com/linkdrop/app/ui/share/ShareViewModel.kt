@@ -7,10 +7,12 @@ import androidx.lifecycle.viewModelScope
 import com.linkdrop.app.LinkDropApplication
 import com.linkdrop.app.domain.model.DefaultVideoQuality
 import com.linkdrop.app.domain.model.DownloadItem
+import com.linkdrop.app.domain.model.DownloadOptions
 import com.linkdrop.app.domain.model.DownloadStatus
 import com.linkdrop.app.domain.model.MediaFormatOption
 import com.linkdrop.app.domain.model.MediaKind
 import com.linkdrop.app.domain.model.MediaMetadata
+import com.linkdrop.app.domain.model.PlaylistEntry
 import com.linkdrop.app.domain.model.SourcePlatform
 import com.linkdrop.app.domain.model.UserPreferences
 import com.linkdrop.app.service.DownloadService
@@ -46,7 +48,7 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
     fun processSharedText(rawText: String?) {
         val cleaned = UrlParser.extractFirstUrl(rawText)
         if (cleaned == null) {
-            Toast.makeText(app, "No valid link found in shared text", Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, "No valid link found", Toast.LENGTH_SHORT).show()
             _finishEvent.tryEmit(Unit)
             return
         }
@@ -108,7 +110,7 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
         )
         val id = app.downloadRepository.enqueueQuick(item)
         DownloadService.enqueue(app, id)
-        Toast.makeText(app, "Started ${quality.label} MP4", Toast.LENGTH_SHORT).show()
+        Toast.makeText(app, "Started ${quality.label}", Toast.LENGTH_SHORT).show()
         _finishEvent.tryEmit(Unit)
     }
 
@@ -126,10 +128,10 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             result.onSuccess { meta ->
-                if (fastDownloadEnabled) {
+                if (fastDownloadEnabled && !meta.isPlaylist) {
                     val match = pickPreferredFormat(meta, preferredQuality)
                     if (match != null) {
-                        enqueueAndFinish(meta, match)
+                        enqueueAndFinish(meta, match, DownloadOptions())
                         return@onSuccess
                     }
                 }
@@ -165,11 +167,25 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun enqueueAndFinish(metadata: MediaMetadata, option: MediaFormatOption) {
+    fun enqueueAndFinish(metadata: MediaMetadata, option: MediaFormatOption, options: DownloadOptions) {
         viewModelScope.launch {
-            val id = app.downloadRepository.enqueue(metadata, option)
+            val id = app.downloadRepository.enqueue(metadata, option, options)
             DownloadService.enqueue(app, id)
             Toast.makeText(app, "Downloading ${option.label}", Toast.LENGTH_SHORT).show()
+            _finishEvent.tryEmit(Unit)
+        }
+    }
+
+    fun enqueuePlaylistAndFinish(
+        metadata: MediaMetadata,
+        entries: List<PlaylistEntry>,
+        option: MediaFormatOption,
+        options: DownloadOptions
+    ) {
+        viewModelScope.launch {
+            val ids = app.downloadRepository.enqueuePlaylistEntries(metadata, entries, option, options)
+            DownloadService.enqueueAll(app, ids)
+            Toast.makeText(app, "Queued ${ids.size} items", Toast.LENGTH_SHORT).show()
             _finishEvent.tryEmit(Unit)
         }
     }

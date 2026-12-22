@@ -12,6 +12,8 @@ data class DownloadItem(
     val ytDlpFormatSelector: String? = null,
     val directDownloadUrl: String? = null,
     val useDirectStream: Boolean = false,
+    val embedSubtitles: Boolean = false,
+    val trimSection: String? = null,
     val status: DownloadStatus = DownloadStatus.QUEUED,
     val progress: Float = 0f,
     val downloadedBytes: Long = 0L,

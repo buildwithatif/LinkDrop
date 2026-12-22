@@ -127,7 +127,8 @@ class DownloadService : Service() {
                         item = fresh,
                         turboAria2c = prefs.turboAria2cEnabled,
                         concurrentFragments = prefs.concurrentFragments.coerceIn(1, 16),
-                        includePlaylists = prefs.includePlaylists
+                        includePlaylists = prefs.includePlaylists,
+                        smartFolders = prefs.smartFolders
                     )
                 }
             } catch (_: CancellationException) {
@@ -160,9 +161,10 @@ class DownloadService : Service() {
         item: DownloadItem,
         turboAria2c: Boolean,
         concurrentFragments: Int,
-        includePlaylists: Boolean
+        includePlaylists: Boolean,
+        smartFolders: Boolean
     ) {
-        val outputDir = FileActions.getDownloadDirectory()
+        val outputDir = FileActions.getDownloadDirectory(item.mediaKind, smartFolders)
         val startTime = System.currentTimeMillis() - 1000L
 
         // 1. Try fast zero-Python direct OkHttp download first whenever available
@@ -373,6 +375,17 @@ class DownloadService : Service() {
                     ?: "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
                 addOption("-f", selector)
                 addOption("--merge-output-format", "mp4")
+                if (item.embedSubtitles) {
+                    addOption("--write-subs")
+                    addOption("--write-auto-subs")
+                    addOption("--embed-subs")
+                    addOption("--sub-langs", "en.*,en")
+                }
+            }
+
+            if (!item.trimSection.isNullOrBlank()) {
+                addOption("--download-sections", item.trimSection)
+                addOption("--force-keyframes-at-cuts")
             }
         }
 
@@ -552,6 +565,10 @@ class DownloadService : Service() {
                 putExtra(EXTRA_DOWNLOAD_ID, downloadId)
             }
             context.startForegroundService(intent)
+        }
+
+        fun enqueueAll(context: Context, downloadIds: List<Long>) {
+            downloadIds.forEach { id -> enqueue(context, id) }
         }
 
         fun pause(context: Context, downloadId: Long) {

@@ -11,6 +11,8 @@ import com.linkdrop.app.data.preferences.SettingsDataStore
 import com.linkdrop.app.data.repository.DownloadRepository
 import com.linkdrop.app.domain.extractor.MediaExtractorRouter
 import com.linkdrop.app.domain.extractor.OkHttpNewPipeDownloader
+import com.linkdrop.app.util.AppReleaseInfo
+import com.linkdrop.app.util.AppUpdateChecker
 import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -46,12 +48,16 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
     val settingsDataStore by lazy { SettingsDataStore(this) }
     val downloadRepository by lazy { DownloadRepository(database.downloadDao()) }
     val extractorRouter by lazy { MediaExtractorRouter(this, settingsDataStore) }
+    val updateChecker by lazy { AppUpdateChecker(okHttpClient) }
 
     private val initDeferred = CompletableDeferred<Boolean>()
     private val updateMutex = Mutex()
 
     private val _engineUpdateState = MutableStateFlow<EngineUpdateState>(EngineUpdateState.Idle)
     val engineUpdateState: StateFlow<EngineUpdateState> = _engineUpdateState.asStateFlow()
+
+    private val _availableAppUpdate = MutableStateFlow<AppReleaseInfo?>(null)
+    val availableAppUpdate: StateFlow<AppReleaseInfo?> = _availableAppUpdate.asStateFlow()
 
     @Volatile
     var isYoutubeDlReady: Boolean = false
@@ -67,6 +73,17 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
         appScope.launch(Dispatchers.IO) {
             initNativeEnginesSafely()
         }
+        appScope.launch(Dispatchers.IO) {
+            if (settingsDataStore.current().checkAppUpdates) {
+                checkForAppUpdate()
+            }
+        }
+    }
+
+    suspend fun checkForAppUpdate(): AppReleaseInfo? {
+        val info = updateChecker.checkLatestRelease()
+        _availableAppUpdate.value = info
+        return info
     }
 
     suspend fun awaitYoutubeDlReady(timeoutMs: Long = 15_000L): Boolean {
@@ -120,7 +137,6 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
         }
         initDeferred.complete(ytdlpOk)
 
-        // Silently auto-update bundled outdated yt-dlp (e.g. 2025.11.12) in background
         if (ytdlpOk) {
             runCatching { autoUpdateYtDlpIfStale() }
         }

@@ -12,62 +12,62 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.linkdrop.app.domain.model.AppThemeMode
 
-private val OledDarkColors = darkColorScheme(
-    primary = SignalGreen,
-    onPrimary = Color(0xFF04210F),
-    primaryContainer = SignalGreenContainer,
-    onPrimaryContainer = SignalGreenOnContainer,
-    secondary = OledTextPrimary,
-    onSecondary = OledBg,
-    secondaryContainer = OledSurfaceHigh,
-    onSecondaryContainer = OledTextPrimary,
-    tertiary = SignalAmber,
-    background = OledBg,
-    onBackground = OledTextPrimary,
-    surface = OledBg,
-    onSurface = OledTextPrimary,
-    surfaceVariant = OledSurfaceHigh,
-    onSurfaceVariant = OledTextMuted,
-    surfaceContainerLowest = OledBg,
-    surfaceContainerLow = OledSurface,
-    surfaceContainer = OledSurface,
-    surfaceContainerHigh = OledSurfaceHigh,
-    surfaceContainerHighest = Color(0xFF232329),
-    outline = OledBorder,
-    outlineVariant = OledBorder,
-    error = SignalRed,
-    onError = Color.White,
-    errorContainer = SignalRedContainer,
-    onErrorContainer = SignalRedOnContainer
+private val MinimalDarkColors = darkColorScheme(
+    primary = MonoBlackText,
+    onPrimary = MonoBlackBg,
+    primaryContainer = MonoBlackSurfaceHigh,
+    onPrimaryContainer = MonoBlackText,
+    secondary = MonoBlackText,
+    onSecondary = MonoBlackBg,
+    secondaryContainer = MonoBlackSurfaceHigh,
+    onSecondaryContainer = MonoBlackText,
+    tertiary = StatusLive,
+    background = MonoBlackBg,
+    onBackground = MonoBlackText,
+    surface = MonoBlackBg,
+    onSurface = MonoBlackText,
+    surfaceVariant = MonoBlackSurfaceHigh,
+    onSurfaceVariant = MonoBlackMuted,
+    surfaceContainerLowest = MonoBlackBg,
+    surfaceContainerLow = MonoBlackSurface,
+    surfaceContainer = MonoBlackSurface,
+    surfaceContainerHigh = MonoBlackSurfaceHigh,
+    surfaceContainerHighest = Color(0xFF222226),
+    outline = MonoBlackLine,
+    outlineVariant = MonoBlackLine,
+    error = StatusErrorDark,
+    onError = Color.Black,
+    errorContainer = Color(0xFF1F1214),
+    onErrorContainer = StatusErrorDark
 )
 
-private val CrispLightColors = lightColorScheme(
-    primary = SignalGreenDark,
-    onPrimary = Color.White,
-    primaryContainer = LightGreenContainer,
-    onPrimaryContainer = LightGreenOnContainer,
-    secondary = LightTextPrimary,
-    onSecondary = Color.White,
-    secondaryContainer = LightSurfaceHigh,
-    onSecondaryContainer = LightTextPrimary,
-    tertiary = SignalAmber,
-    background = LightBg,
-    onBackground = LightTextPrimary,
-    surface = LightBg,
-    onSurface = LightTextPrimary,
-    surfaceVariant = LightSurfaceHigh,
-    onSurfaceVariant = LightTextMuted,
-    surfaceContainerLowest = LightSurface,
-    surfaceContainerLow = LightSurface,
-    surfaceContainer = LightSurfaceHigh,
-    surfaceContainerHigh = LightSurfaceHigh,
-    surfaceContainerHighest = Color(0xFFEAEAEF),
-    outline = LightBorder,
-    outlineVariant = LightBorder,
-    error = LightRed,
+private val MinimalLightColors = lightColorScheme(
+    primary = MonoLightText,
+    onPrimary = MonoLightBg,
+    primaryContainer = MonoLightSurface,
+    onPrimaryContainer = MonoLightText,
+    secondary = MonoLightText,
+    onSecondary = MonoLightBg,
+    secondaryContainer = MonoLightSurface,
+    onSecondaryContainer = MonoLightText,
+    tertiary = StatusLive,
+    background = MonoLightBg,
+    onBackground = MonoLightText,
+    surface = MonoLightBg,
+    onSurface = MonoLightText,
+    surfaceVariant = MonoLightSurface,
+    onSurfaceVariant = MonoLightMuted,
+    surfaceContainerLowest = MonoLightBg,
+    surfaceContainerLow = MonoLightSurface,
+    surfaceContainer = MonoLightSurface,
+    surfaceContainerHigh = MonoLightSurfaceHigh,
+    surfaceContainerHighest = Color(0xFFE4E4E7),
+    outline = MonoLightLine,
+    outlineVariant = MonoLightLine,
+    error = StatusErrorLight,
     onError = Color.White,
-    errorContainer = LightRedContainer,
-    onErrorContainer = LightRedOnContainer
+    errorContainer = Color(0xFFFEF2F2),
+    onErrorContainer = StatusErrorLight
 )
 
 @Composable
@@ -79,14 +79,14 @@ fun LinkDropTheme(
     val context = LocalContext.current
 
     val colorScheme = when (themeMode) {
-        AppThemeMode.OLED_DARK -> OledDarkColors
-        AppThemeMode.LIGHT -> CrispLightColors
-        AppThemeMode.SYSTEM -> if (systemDark) OledDarkColors else CrispLightColors
+        AppThemeMode.OLED_DARK -> MinimalDarkColors
+        AppThemeMode.LIGHT -> MinimalLightColors
+        AppThemeMode.SYSTEM -> if (systemDark) MinimalDarkColors else MinimalLightColors
         AppThemeMode.MATERIAL_YOU -> {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 if (systemDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             } else {
-                if (systemDark) OledDarkColors else CrispLightColors
+                if (systemDark) MinimalDarkColors else MinimalLightColors
             }
         }
     }

@@ -6,6 +6,12 @@
     <external-path
         name="external_downloads"
         path="Download/" />
+    <external-path
+        name="movies"
+        path="Movies/LinkDrop/" />
+    <external-path
+        name="music"
+        path="Music/LinkDrop/" />
     <external-files-path
         name="app_downloads"
         path="Download/" />

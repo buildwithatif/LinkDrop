@@ -3,10 +3,12 @@ package com.linkdrop.app.data.repository
 import com.linkdrop.app.data.local.DownloadDao
 import com.linkdrop.app.data.local.DownloadEntity
 import com.linkdrop.app.domain.model.DownloadItem
+import com.linkdrop.app.domain.model.DownloadOptions
 import com.linkdrop.app.domain.model.DownloadStatus
 import com.linkdrop.app.domain.model.MediaFormatOption
 import com.linkdrop.app.domain.model.MediaKind
 import com.linkdrop.app.domain.model.MediaMetadata
+import com.linkdrop.app.domain.model.PlaylistEntry
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -21,11 +23,16 @@ class DownloadRepository(private val dao: DownloadDao) {
 
     suspend fun getById(id: Long): DownloadItem? = dao.getById(id)?.toDomain()
 
-    suspend fun enqueue(metadata: MediaMetadata, format: MediaFormatOption): Long {
-        // Use fast direct OkHttp streaming whenever a real direct stream URL is available
-        // (progressive video or M4A audio). Only MP3 transcoding and adaptive DASH merges need yt-dlp/FFmpeg.
-        val needsTranscodeToMp3 = format.kind == MediaKind.AUDIO && format.extension.equals("mp3", ignoreCase = true)
-        val useDirect = !format.directUrl.isNullOrBlank() && !needsTranscodeToMp3
+    suspend fun enqueue(
+        metadata: MediaMetadata,
+        format: MediaFormatOption,
+        options: DownloadOptions = DownloadOptions()
+    ): Long {
+        val trimSection = options.toYtDlpSection()
+        val needsYtDlp = trimSection != null ||
+            options.embedSubtitles ||
+            (format.kind == MediaKind.AUDIO && format.extension.equals("mp3", ignoreCase = true))
+        val useDirect = !format.directUrl.isNullOrBlank() && !needsYtDlp
 
         val now = System.currentTimeMillis()
         val entity = DownloadEntity(
@@ -33,12 +40,14 @@ class DownloadRepository(private val dao: DownloadDao) {
             title = metadata.title,
             platform = metadata.platform.name,
             thumbnailUrl = metadata.thumbnailUrl,
-            formatLabel = format.label,
+            formatLabel = if (trimSection != null) "${format.label} • Cut" else format.label,
             formatExtension = format.extension,
             mediaKind = format.kind.name,
             ytDlpFormatSelector = format.ytDlpFormatSelector,
             directDownloadUrl = format.directUrl,
             useDirectStream = useDirect,
+            embedSubtitles = options.embedSubtitles,
+            trimSection = trimSection,
             status = DownloadStatus.QUEUED.name,
             progress = 0f,
             downloadedBytes = 0L,
@@ -52,6 +61,45 @@ class DownloadRepository(private val dao: DownloadDao) {
             updatedAt = now
         )
         return dao.insert(entity)
+    }
+
+    suspend fun enqueuePlaylistEntries(
+        metadata: MediaMetadata,
+        entries: List<PlaylistEntry>,
+        format: MediaFormatOption,
+        options: DownloadOptions = DownloadOptions()
+    ): List<Long> {
+        val ids = mutableListOf<Long>()
+        val now = System.currentTimeMillis()
+        entries.forEachIndexed { idx, entry ->
+            val entity = DownloadEntity(
+                sourceUrl = entry.url,
+                title = entry.title,
+                platform = metadata.platform.name,
+                thumbnailUrl = entry.thumbnailUrl ?: metadata.thumbnailUrl,
+                formatLabel = format.label,
+                formatExtension = format.extension,
+                mediaKind = format.kind.name,
+                ytDlpFormatSelector = format.ytDlpFormatSelector,
+                directDownloadUrl = null,
+                useDirectStream = false,
+                embedSubtitles = options.embedSubtitles,
+                trimSection = null,
+                status = DownloadStatus.QUEUED.name,
+                progress = 0f,
+                downloadedBytes = 0L,
+                totalBytes = 0L,
+                speedText = "",
+                etaSeconds = -1L,
+                filePath = null,
+                errorMessage = null,
+                rawErrorLog = null,
+                createdAt = now + idx,
+                updatedAt = now + idx
+            )
+            ids += dao.insert(entity)
+        }
+        return ids
     }
 
     suspend fun enqueueQuick(item: DownloadItem): Long {

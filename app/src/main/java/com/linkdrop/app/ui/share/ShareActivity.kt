@@ -54,7 +54,7 @@ class ShareActivity : ComponentActivity() {
                         },
                         sheetState = modalState,
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
                     ) {
                         FormatSheetContent(
                             state = sheetState,
@@ -62,6 +62,7 @@ class ShareActivity : ComponentActivity() {
                             preferredVideoLabel = prefs.defaultVideoQuality.label,
                             onToggleFastDownload = shareViewModel::setFastDownloadEnabled,
                             onSelectFormat = shareViewModel::enqueueAndFinish,
+                            onSelectPlaylist = shareViewModel::enqueuePlaylistAndFinish,
                             onQuickDownload = shareViewModel::quickDownload,
                             onRetry = shareViewModel::retry,
                             onUpdateEngine = shareViewModel::updateEngine,

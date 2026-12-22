@@ -8,14 +8,17 @@ import com.linkdrop.app.EngineUpdateState
 import com.linkdrop.app.LinkDropApplication
 import com.linkdrop.app.domain.model.DefaultVideoQuality
 import com.linkdrop.app.domain.model.DownloadItem
+import com.linkdrop.app.domain.model.DownloadOptions
 import com.linkdrop.app.domain.model.DownloadStatus
 import com.linkdrop.app.domain.model.MediaFormatOption
 import com.linkdrop.app.domain.model.MediaKind
 import com.linkdrop.app.domain.model.MediaMetadata
+import com.linkdrop.app.domain.model.PlaylistEntry
 import com.linkdrop.app.domain.model.SourcePlatform
 import com.linkdrop.app.domain.model.UserPreferences
 import com.linkdrop.app.service.DownloadService
 import com.linkdrop.app.ui.components.SheetUiState
+import com.linkdrop.app.util.AppReleaseInfo
 import com.linkdrop.app.util.Formatters
 import com.linkdrop.app.util.UrlParser
 import kotlinx.coroutines.Job
@@ -30,7 +33,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LinkDropApplication
 
     val recentDownloads: StateFlow<List<DownloadItem>> = app.downloadRepository
-        .recentDownloads(5)
+        .recentDownloads(4)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val preferences: StateFlow<UserPreferences> = app.settingsDataStore
@@ -38,6 +41,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences())
 
     val engineUpdateState: StateFlow<EngineUpdateState> = app.engineUpdateState
+    val availableAppUpdate: StateFlow<AppReleaseInfo?> = app.availableAppUpdate
 
     private val _urlInput = MutableStateFlow("")
     val urlInput: StateFlow<String> = _urlInput.asStateFlow()
@@ -77,7 +81,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun fetchUrl(raw: String) {
         val cleaned = UrlParser.extractFirstUrl(raw)
         if (cleaned == null) {
-            Toast.makeText(app, "Enter a valid http/https link", Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, "Enter a valid link", Toast.LENGTH_SHORT).show()
             return
         }
         _urlInput.value = cleaned
@@ -130,7 +134,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             )
             val id = app.downloadRepository.enqueueQuick(item)
             DownloadService.enqueue(app, id)
-            Toast.makeText(app, "Started ${quality.label} MP4", Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, "Started ${quality.label}", Toast.LENGTH_SHORT).show()
             dismissSheet()
         }
     }
@@ -158,11 +162,25 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun enqueueFormat(metadata: MediaMetadata, option: MediaFormatOption) {
+    fun enqueueFormat(metadata: MediaMetadata, option: MediaFormatOption, options: DownloadOptions) {
         viewModelScope.launch {
-            val id = app.downloadRepository.enqueue(metadata, option)
+            val id = app.downloadRepository.enqueue(metadata, option, options)
             DownloadService.enqueue(app, id)
             Toast.makeText(app, "Downloading ${option.label}", Toast.LENGTH_SHORT).show()
+            dismissSheet()
+        }
+    }
+
+    fun enqueuePlaylist(
+        metadata: MediaMetadata,
+        entries: List<PlaylistEntry>,
+        option: MediaFormatOption,
+        options: DownloadOptions
+    ) {
+        viewModelScope.launch {
+            val ids = app.downloadRepository.enqueuePlaylistEntries(metadata, entries, option, options)
+            DownloadService.enqueueAll(app, ids)
+            Toast.makeText(app, "Queued ${ids.size} items", Toast.LENGTH_SHORT).show()
             dismissSheet()
         }
     }

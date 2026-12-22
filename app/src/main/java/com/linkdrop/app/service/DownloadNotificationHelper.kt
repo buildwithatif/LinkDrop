@@ -149,8 +149,13 @@ class DownloadNotificationHelper(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val folder = when {
+            item.filePath?.contains("/Music/") == true -> "Music/LinkDrop"
+            item.filePath?.contains("/Movies/") == true -> "Movies/LinkDrop"
+            else -> "Downloads/LinkDrop"
+        }
         val sizeText = Formatters.formatBytes(item.totalBytes)
-        val subtitle = listOf(item.formatExtension.uppercase(), sizeText, "Saved to Downloads/LinkDrop")
+        val subtitle = listOf(item.formatExtension.uppercase(), sizeText, folder)
             .filter { it.isNotBlank() }
             .joinToString(" • ")
 

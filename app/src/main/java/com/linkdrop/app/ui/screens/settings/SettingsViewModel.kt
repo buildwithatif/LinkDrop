@@ -10,8 +10,11 @@ import com.linkdrop.app.domain.model.AppThemeMode
 import com.linkdrop.app.domain.model.DefaultAudioFormat
 import com.linkdrop.app.domain.model.DefaultVideoQuality
 import com.linkdrop.app.domain.model.UserPreferences
+import com.linkdrop.app.util.AppReleaseInfo
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -23,6 +26,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences())
 
     val engineUpdateState: StateFlow<EngineUpdateState> = app.engineUpdateState
+    val availableAppUpdate: StateFlow<AppReleaseInfo?> = app.availableAppUpdate
+
+    private val _isCheckingAppUpdate = MutableStateFlow(false)
+    val isCheckingAppUpdate: StateFlow<Boolean> = _isCheckingAppUpdate.asStateFlow()
 
     fun updateYtDlpEngine() {
         viewModelScope.launch {
@@ -32,6 +39,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             }.onFailure { err ->
                 Toast.makeText(app, "Update failed: ${err.localizedMessage ?: "Unknown error"}", Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    fun checkForAppUpdate() {
+        if (_isCheckingAppUpdate.value) return
+        _isCheckingAppUpdate.value = true
+        viewModelScope.launch {
+            val info = app.checkForAppUpdate()
+            if (info == null) {
+                Toast.makeText(app, "LinkDrop is up to date", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(app, "Update available: ${info.tagName}", Toast.LENGTH_SHORT).show()
+            }
+            _isCheckingAppUpdate.value = false
         }
     }
 
@@ -49,6 +70,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setAutoUpdateYtDlp(enabled: Boolean) {
         viewModelScope.launch { app.settingsDataStore.setAutoUpdateYtDlp(enabled) }
+    }
+
+    fun setCheckAppUpdates(enabled: Boolean) {
+        viewModelScope.launch { app.settingsDataStore.setCheckAppUpdates(enabled) }
+    }
+
+    fun setSmartFolders(enabled: Boolean) {
+        viewModelScope.launch { app.settingsDataStore.setSmartFolders(enabled) }
     }
 
     fun setTurboAria2c(enabled: Boolean) {
@@ -74,7 +103,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun saveCobaltConfig(url: String, apiKey: String) {
         viewModelScope.launch {
             app.settingsDataStore.setCobaltConfig(url, apiKey)
-            Toast.makeText(app, "Fallback API saved", Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, "Saved", Toast.LENGTH_SHORT).show()
         }
     }
 }

@@ -12,14 +12,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,12 +50,12 @@ fun DownloadsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(top = 18.dp)
+            .padding(top = 24.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = 24.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -69,18 +65,21 @@ fun DownloadsScreen(
             )
             if (filter == DownloadsFilter.FAILED && failedCount > 0) {
                 TextButton(onClick = viewModel::clearFailed) {
-                    Text("Clear all", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "Clear",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Clean underline tabs (replaces bulky bordered capsules)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(24.dp)
         ) {
             DownloadsFilter.entries.forEach { option ->
@@ -106,9 +105,9 @@ fun DownloadsScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     Box(
                         modifier = Modifier
-                            .width(if (selected) 36.dp else 0.dp)
-                            .height(2.dp)
-                            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                            .width(if (selected) 28.dp else 0.dp)
+                            .height(1.5.dp)
+                            .background(if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent)
                     )
                 }
             }
@@ -122,37 +121,20 @@ fun DownloadsScreen(
                     .padding(32.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DownloadDone,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.size(44.dp)
-                    )
-                    Text(
-                        text = when (filter) {
-                            DownloadsFilter.ACTIVE -> "Nothing downloading"
-                            DownloadsFilter.COMPLETED -> "No saved files yet"
-                            DownloadsFilter.FAILED -> "No failed items"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "Saved files appear in Downloads/LinkDrop",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                    )
-                }
+                Text(
+                    text = when (filter) {
+                        DownloadsFilter.ACTIVE -> "Nothing active"
+                        DownloadsFilter.COMPLETED -> "No saved files"
+                        DownloadsFilter.FAILED -> "No errors"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 4.dp)
             ) {
                 items(items, key = { it.id }) { item ->
                     when (filter) {
