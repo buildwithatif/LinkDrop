@@ -38,7 +38,7 @@ data class UserPreferences(
     val autoUpdateYtDlp: Boolean = true,
     val checkAppUpdates: Boolean = true,
     val smartFolders: Boolean = true,
-    val turboAria2cEnabled: Boolean = false,
+    val turboAria2cEnabled: Boolean = true,
     val concurrentFragments: Int = 8,
     val maxConcurrentDownloads: Int = 2,
     val includePlaylists: Boolean = true,

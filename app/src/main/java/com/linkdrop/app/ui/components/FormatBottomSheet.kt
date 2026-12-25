@@ -120,7 +120,7 @@ fun FormatSheetContent(
                 )
             }
             Spacer(modifier = Modifier.weight(1f))
-            IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+            IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Close",
@@ -130,80 +130,105 @@ fun FormatSheetContent(
             }
         }
 
-        when (state) {
-            SheetUiState.Idle -> Unit
-
-            is SheetUiState.Loading -> {
-                FormatSheetLoading(
-                    url = state.url,
-                    stepText = state.step,
-                    defaultQualityLabel = preferredVideoLabel,
-                    onQuickDownload = { onQuickDownload(state.url) }
-                )
-            }
-
-            is SheetUiState.Error -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text(
-                        text = state.message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error
+        androidx.compose.animation.AnimatedContent(
+            targetState = state,
+            contentKey = { it::class },
+            transitionSpec = {
+                androidx.compose.animation.ContentTransform(
+                    targetContentEnter = androidx.compose.animation.fadeIn(
+                        animationSpec = androidx.compose.animation.core.tween(
+                            durationMillis = 180,
+                            easing = androidx.compose.animation.core.CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+                        )
+                    ) + androidx.compose.animation.scaleIn(
+                        initialScale = 0.98f,
+                        animationSpec = androidx.compose.animation.core.tween(
+                            durationMillis = 180,
+                            easing = androidx.compose.animation.core.CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+                        )
+                    ),
+                    initialContentExit = androidx.compose.animation.fadeOut(
+                        animationSpec = androidx.compose.animation.core.tween(durationMillis = 120)
                     )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                )
+            },
+            label = "sheetStateTransition"
+        ) { targetState ->
+            when (targetState) {
+                SheetUiState.Idle -> Unit
+
+                is SheetUiState.Loading -> {
+                    FormatSheetLoading(
+                        url = targetState.url,
+                        stepText = targetState.step,
+                        defaultQualityLabel = preferredVideoLabel,
+                        onQuickDownload = { onQuickDownload(targetState.url) }
+                    )
+                }
+
+                is SheetUiState.Error -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Button(
-                            onClick = { onRetry(state.url) },
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.height(40.dp)
+                        Text(
+                            text = targetState.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Retry", style = MaterialTheme.typography.labelLarge)
+                            Button(
+                                onClick = { onRetry(targetState.url) },
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.height(40.dp)
+                            ) {
+                                Text("Retry", style = MaterialTheme.typography.labelLarge)
+                            }
+                            TextButton(onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("LinkDrop URL", targetState.url))
+                                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                            }) {
+                                Text("Copy link", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (targetState.showUpdateEngine) {
+                                TextButton(onClick = onUpdateEngine) {
+                                    Text("Update yt-dlp", color = MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
                         }
-                        TextButton(onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("LinkDrop URL", state.url))
-                            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                        }) {
-                            Text("Copy link", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (state.showUpdateEngine) {
-                            TextButton(onClick = onUpdateEngine) {
-                                Text("Update yt-dlp", color = MaterialTheme.colorScheme.onSurface)
+                        if (targetState.showCobaltHint) {
+                            TextButton(onClick = onOpenSettings) {
+                                Text("Configure Cobalt fallback in Settings →", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
-                    if (state.showCobaltHint) {
-                        TextButton(onClick = onOpenSettings) {
-                            Text("Configure Cobalt fallback in Settings →", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
                 }
-            }
 
-            is SheetUiState.Ready -> {
-                val meta = state.metadata
-                if (meta.isPlaylist && meta.playlistEntries.isNotEmpty()) {
-                    PlaylistSheetBody(
-                        metadata = meta,
-                        preferredVideoLabel = preferredVideoLabel,
-                        onDownloadSelected = onSelectPlaylist
-                    )
-                } else {
-                    SingleMediaSheetBody(
-                        metadata = meta,
-                        fastDownloadEnabled = fastDownloadEnabled,
-                        preferredVideoLabel = preferredVideoLabel,
-                        onToggleFastDownload = onToggleFastDownload,
-                        onSelectFormat = onSelectFormat
-                    )
+                is SheetUiState.Ready -> {
+                    val meta = targetState.metadata
+                    if (meta.isPlaylist && meta.playlistEntries.isNotEmpty()) {
+                        PlaylistSheetBody(
+                            metadata = meta,
+                            preferredVideoLabel = preferredVideoLabel,
+                            onDownloadSelected = onSelectPlaylist
+                        )
+                    } else {
+                        SingleMediaSheetBody(
+                            metadata = meta,
+                            fastDownloadEnabled = fastDownloadEnabled,
+                            preferredVideoLabel = preferredVideoLabel,
+                            onToggleFastDownload = onToggleFastDownload,
+                            onSelectFormat = onSelectFormat
+                        )
+                    }
                 }
             }
         }
@@ -636,9 +661,17 @@ private fun MinimalTab(label: String, selected: Boolean, onClick: () -> Unit) {
             else MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(6.dp))
+        val indicatorWidth by androidx.compose.animation.core.animateDpAsState(
+            targetValue = if (selected) 32.dp else 0.dp,
+            animationSpec = androidx.compose.animation.core.spring(
+                stiffness = 500f,
+                dampingRatio = 0.8f
+            ),
+            label = "sheetTabIndicator"
+        )
         Box(
             modifier = Modifier
-                .width(if (selected) 32.dp else 0.dp)
+                .width(indicatorWidth)
                 .height(1.5.dp)
                 .background(if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent)
         )

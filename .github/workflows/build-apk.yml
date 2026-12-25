@@ -67,7 +67,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$GITHUB_REF" != refs/tags/* ]]; then
-            TAG="v1.2.2"
+            TAG="v1.3.0"
           fi
           OUT="LinkDrop-${TAG}-arm64-v8a-release.apk"
           cp app/build/outputs/apk/release/app-release.apk "$OUT"
@@ -92,13 +92,16 @@ jobs:
           SHA256: ${{ steps.apk.outputs.sha256 }}
         run: |
           cat <<'EOF' > release-notes.md
-          **LinkDrop v1.2.2** — fixes Android 11–16 Scoped Storage save error for both YouTube & Instagram + premium obsidian app icon.
+          **LinkDrop v1.3.0** — faster downloads by default + `anti-slop-kit` polish pass (`linear.app` tokens, `emil-design-eng` motion, `impeccable` contrast & touch targets).
 
-          ### Fixed & Improved
-          - **Scoped Storage Fix (`[Errno 1] Operation not permitted`)**: Downloads now stage safely inside the app's private external folder (100% writable by native `yt-dlp`, `FFmpeg`, and `aria2c`) and publish into **MediaStore** (`Movies/LinkDrop`, `Music/LinkDrop`, or `Download/LinkDrop`) so Samsung Gallery & Samsung Music display files immediately.
-          - **Full `content://` URI Support**: Opening, sharing, and deleting completed items works seamlessly with MediaStore URIs and legacy file paths.
-          - **Staging Cleanup**: Temp staging directories are cleaned automatically on completion or cancel.
-          - **Premium Obsidian App Icon**: Sculpted dark satin gradient background with crisp geometric drop/link monogram, subtle inner halo ring, emerald accent dot, and matching Android 13–16 monochrome themed icon.
+          ### Speed & Engine
+          - **External `aria2c` ON by default** (multi-connection acceleration; automatically falls back to native `yt-dlp -N 8` on any error).
+          - **Added `--http-chunk-size 10M` and `--buffer-size 16K`** to every `yt-dlp` request to bypass single-stream CDN throttling.
+
+          ### UI Polish (`anti-slop-kit`)
+          - **Linear `DESIGN.md` monochrome palette**: Deeper `#010102` OLED canvas, `#0F1011` surface, `#23252A` hairlines, `#27A644` status dot, and crisper `#8A8F98` / `#52525B` muted ink for better outdoor contrast.
+          - **Purposeful motion (`emil-design-eng`)**: Smooth `AnimatedContent` transition (`scale 0.98 → 1.0`, `180ms` ease-out) in the Share Sheet, spring-animated tab underline indicators, and smoothed determinate progress bars.
+          - **Accessibility (`impeccable`)**: Larger `40–44dp` touch targets on action icons across Download rows and the Share Sheet.
           EOF
           echo "" >> release-notes.md
           echo "**SHA-256**: \`$SHA256\`" >> release-notes.md

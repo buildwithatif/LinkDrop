@@ -63,7 +63,7 @@ class SettingsDataStore(private val context: Context) {
                 autoUpdateYtDlp = prefs[Keys.AUTO_UPDATE_YTDLP] ?: true,
                 checkAppUpdates = prefs[Keys.CHECK_APP_UPDATES] ?: true,
                 smartFolders = prefs[Keys.SMART_FOLDERS] ?: true,
-                turboAria2cEnabled = prefs[Keys.TURBO_ARIA2C_ENABLED] ?: false,
+                turboAria2cEnabled = prefs[Keys.TURBO_ARIA2C_ENABLED] ?: true,
                 concurrentFragments = (prefs[Keys.CONCURRENT_FRAGMENTS] ?: 8).coerceIn(1, 16),
                 maxConcurrentDownloads = (prefs[Keys.MAX_CONCURRENT_DOWNLOADS] ?: 2).coerceIn(1, 4),
                 includePlaylists = prefs[Keys.INCLUDE_PLAYLISTS] ?: true,

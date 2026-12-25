@@ -137,7 +137,7 @@ fun ActiveDownloadCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = { onPauseResume(item) }, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = { onPauseResume(item) }, modifier = Modifier.size(40.dp)) {
                 Icon(
                     imageVector = if (item.status == DownloadStatus.PAUSED) Icons.Rounded.PlayArrow
                     else Icons.Rounded.Pause,
@@ -146,7 +146,7 @@ fun ActiveDownloadCard(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            IconButton(onClick = { onCancel(item) }, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = { onCancel(item) }, modifier = Modifier.size(40.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Cancel",
@@ -169,8 +169,13 @@ fun ActiveDownloadCard(
                 trackColor = MaterialTheme.colorScheme.outlineVariant
             )
         } else {
+            val smoothProgress by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = item.progress.coerceIn(0f, 1f),
+                animationSpec = androidx.compose.animation.core.tween(durationMillis = 220),
+                label = "downloadProgress"
+            )
             LinearProgressIndicator(
-                progress = { item.progress.coerceIn(0f, 1f) },
+                progress = { smoothProgress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.dp),
@@ -223,7 +228,7 @@ fun CompletedDownloadCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        IconButton(onClick = { onShare(item) }, modifier = Modifier.size(32.dp)) {
+        IconButton(onClick = { onShare(item) }, modifier = Modifier.size(40.dp)) {
             Icon(
                 Icons.Rounded.Share,
                 contentDescription = "Share",
@@ -231,7 +236,7 @@ fun CompletedDownloadCard(
                 modifier = Modifier.size(17.dp)
             )
         }
-        IconButton(onClick = { onDelete(item) }, modifier = Modifier.size(32.dp)) {
+        IconButton(onClick = { onDelete(item) }, modifier = Modifier.size(40.dp)) {
             Icon(
                 Icons.Rounded.DeleteOutline,
                 contentDescription = "Delete",
@@ -275,7 +280,7 @@ fun FailedDownloadCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = { onRetry(item) }, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = { onRetry(item) }, modifier = Modifier.size(40.dp)) {
                 Icon(
                     Icons.Rounded.Refresh,
                     contentDescription = "Retry",
@@ -283,7 +288,7 @@ fun FailedDownloadCard(
                     modifier = Modifier.size(17.dp)
                 )
             }
-            IconButton(onClick = { onDelete(item) }, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = { onDelete(item) }, modifier = Modifier.size(40.dp)) {
                 Icon(
                     Icons.Rounded.DeleteOutline,
                     contentDescription = "Remove",

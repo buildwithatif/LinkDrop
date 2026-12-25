@@ -103,9 +103,17 @@ fun DownloadsScreen(
                         else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(6.dp))
+                    val indicatorWidth by androidx.compose.animation.core.animateDpAsState(
+                        targetValue = if (selected) 28.dp else 0.dp,
+                        animationSpec = androidx.compose.animation.core.spring(
+                            stiffness = 500f,
+                            dampingRatio = 0.8f
+                        ),
+                        label = "tabIndicator"
+                    )
                     Box(
                         modifier = Modifier
-                            .width(if (selected) 28.dp else 0.dp)
+                            .width(indicatorWidth)
                             .height(1.5.dp)
                             .background(if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent)
                     )

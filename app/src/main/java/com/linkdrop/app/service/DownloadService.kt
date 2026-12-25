@@ -349,6 +349,8 @@ class DownloadService : Service() {
         val request = YoutubeDLRequest(item.sourceUrl).apply {
             addOption("--no-mtime")
             addOption("--no-update")
+            addOption("--http-chunk-size", "10M")
+            addOption("--buffer-size", "16K")
             if (!includePlaylists) {
                 addOption("--no-playlist")
             }

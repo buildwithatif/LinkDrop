@@ -223,7 +223,7 @@ fun SettingsScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             SettingToggle(
                 title = "External aria2c",
-                subtitle = "Experimental · falls back to -N on error",
+                subtitle = "On by default · auto-falls back to -N on error",
                 checked = prefs.turboAria2cEnabled,
                 onCheckedChange = viewModel::setTurboAria2c
             )
