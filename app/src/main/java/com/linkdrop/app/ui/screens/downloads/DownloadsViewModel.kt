@@ -28,22 +28,40 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     private val _filter = MutableStateFlow(DownloadsFilter.ACTIVE)
     val filter: StateFlow<DownloadsFilter> = _filter.asStateFlow()
 
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
     val allDownloads: StateFlow<List<DownloadItem>> = app.downloadRepository
         .allDownloads
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val filteredDownloads: StateFlow<List<DownloadItem>> = combine(allDownloads, _filter) { items, tab ->
-        when (tab) {
+    val filteredDownloads: StateFlow<List<DownloadItem>> = combine(
+        allDownloads,
+        _filter,
+        _searchQuery
+    ) { items, tab, query ->
+        val byTab = when (tab) {
             DownloadsFilter.ACTIVE -> items.filter { it.status.isActive }
             DownloadsFilter.COMPLETED -> items.filter { it.status == DownloadStatus.COMPLETED }
             DownloadsFilter.FAILED -> items.filter {
                 it.status == DownloadStatus.FAILED || it.status == DownloadStatus.CANCELED
             }
         }
+        val trimmed = query.trim().lowercase()
+        if (trimmed.isEmpty()) byTab
+        else byTab.filter {
+            it.title.lowercase().contains(trimmed) ||
+                it.platform.displayName.lowercase().contains(trimmed) ||
+                it.formatExtension.lowercase().contains(trimmed)
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun selectFilter(filter: DownloadsFilter) {
         _filter.value = filter
+    }
+
+    fun onSearchQueryChange(query: String) {
+        _searchQuery.value = query
     }
 
     fun pauseOrResume(item: DownloadItem) {
@@ -62,12 +80,23 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         DownloadService.resume(app, item.id)
     }
 
-    fun delete(item: DownloadItem) {
+    fun removeFromDbOnly(item: DownloadItem) {
         viewModelScope.launch {
-            if (item.status == DownloadStatus.COMPLETED) {
+            app.downloadRepository.deleteById(item.id)
+        }
+    }
+
+    fun deleteFileNow(item: DownloadItem) {
+        if (item.status == DownloadStatus.COMPLETED) {
+            viewModelScope.launch {
                 FileActions.deleteFileQuietly(app, item.filePath)
             }
-            app.downloadRepository.deleteById(item.id)
+        }
+    }
+
+    fun restore(item: DownloadItem) {
+        viewModelScope.launch {
+            app.downloadRepository.restore(item)
         }
     }
 

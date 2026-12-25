@@ -82,7 +82,9 @@ class YtDlpExtractorClient(private val app: LinkDropApplication? = null) {
             extension = "m4a",
             fileSizeBytes = audioSize,
             ytDlpFormatSelector = "bestaudio[ext=m4a]/bestaudio/best",
-            directUrl = bestAudio?.url?.takeIf { it.startsWith("http") && it.contains(".m4a") }
+            directUrl = bestAudio?.url?.takeIf {
+                it.startsWith("http") && (bestAudio.ext.equals("m4a", ignoreCase = true) || it.contains(".m4a"))
+            }
         )
         list += MediaFormatOption(
             id = "audio_mp3_320",

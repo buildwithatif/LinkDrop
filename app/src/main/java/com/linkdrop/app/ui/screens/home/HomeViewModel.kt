@@ -95,7 +95,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             result.onSuccess { meta ->
-                _sheetState.value = SheetUiState.Ready(meta)
+                val duplicate = app.downloadRepository.findCompletedByUrl(meta.cleanedUrl)
+                val showDuplicate = duplicate != null &&
+                    com.linkdrop.app.util.FileActions.mediaExists(app, duplicate.filePath)
+                _sheetState.value = SheetUiState.Ready(
+                    metadata = meta,
+                    alreadySavedPath = if (showDuplicate) duplicate?.filePath else null
+                )
             }.onFailure { err ->
                 val rawErr = err.message.orEmpty()
                 _sheetState.value = SheetUiState.Error(
@@ -106,6 +112,26 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     showCobaltHint = Formatters.isInstagramLoginWall(rawErr)
                 )
             }
+        }
+    }
+
+    fun removeFromDbOnly(item: DownloadItem) {
+        viewModelScope.launch {
+            app.downloadRepository.deleteById(item.id)
+        }
+    }
+
+    fun deleteFileNow(item: DownloadItem) {
+        if (item.status == DownloadStatus.COMPLETED) {
+            viewModelScope.launch {
+                com.linkdrop.app.util.FileActions.deleteFileQuietly(app, item.filePath)
+            }
+        }
+    }
+
+    fun restoreItem(item: DownloadItem) {
+        viewModelScope.launch {
+            app.downloadRepository.restore(item)
         }
     }
 

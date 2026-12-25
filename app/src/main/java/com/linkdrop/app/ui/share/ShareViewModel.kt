@@ -135,7 +135,13 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
                         return@onSuccess
                     }
                 }
-                _sheetState.value = SheetUiState.Ready(meta)
+                val duplicate = app.downloadRepository.findCompletedByUrl(meta.cleanedUrl)
+                val showDuplicate = duplicate != null &&
+                    com.linkdrop.app.util.FileActions.mediaExists(app, duplicate.filePath)
+                _sheetState.value = SheetUiState.Ready(
+                    metadata = meta,
+                    alreadySavedPath = if (showDuplicate) duplicate?.filePath else null
+                )
             }.onFailure { err ->
                 val rawErr = err.message.orEmpty()
                 _sheetState.value = SheetUiState.Error(

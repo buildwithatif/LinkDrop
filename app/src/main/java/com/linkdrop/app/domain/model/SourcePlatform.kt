@@ -1,5 +1,7 @@
 package com.linkdrop.app.domain.model
 
+import java.net.URI
+
 enum class SourcePlatform(val displayName: String) {
     YOUTUBE("YouTube"),
     SOUNDCLOUD("SoundCloud"),
@@ -13,23 +15,28 @@ enum class SourcePlatform(val displayName: String) {
     OTHER("Web Media");
 
     companion object {
+        private fun hostMatches(host: String, domain: String): Boolean =
+            host == domain || host.endsWith(".$domain")
+
         fun fromUrl(url: String): SourcePlatform {
-            val host = runCatching { android.net.Uri.parse(url).host?.lowercase().orEmpty() }
+            val host = runCatching { URI(url.trim()).host?.lowercase().orEmpty() }
                 .getOrDefault("")
+                .removePrefix("www.")
+                .removePrefix("m.")
+
+            val pathLower = url.substringBefore('?').substringBefore('#').lowercase()
             return when {
-                host.contains("youtube.com") || host.contains("youtu.be") -> YOUTUBE
-                host.contains("soundcloud.com") -> SOUNDCLOUD
-                host.contains("instagram.com") || host.contains("instagr.am") -> INSTAGRAM
-                host.contains("twitter.com") || host.contains("x.com") || host.contains("t.co") -> TWITTER_X
-                host.contains("facebook.com") || host.contains("fb.watch") || host.contains("fb.com") -> FACEBOOK
-                host.contains("reddit.com") || host.contains("redd.it") -> REDDIT
-                host.contains("tiktok.com") || host.contains("vm.tiktok.com") -> TIKTOK
-                host.contains("vimeo.com") -> VIMEO
-                url.substringBefore('?').let {
-                    it.endsWith(".mp4", true) || it.endsWith(".m3u8", true) ||
-                        it.endsWith(".mp3", true) || it.endsWith(".m4a", true) ||
-                        it.endsWith(".webm", true)
-                } -> DIRECT
+                hostMatches(host, "youtube.com") || hostMatches(host, "youtu.be") -> YOUTUBE
+                hostMatches(host, "soundcloud.com") || hostMatches(host, "on.soundcloud.com") -> SOUNDCLOUD
+                hostMatches(host, "instagram.com") || hostMatches(host, "instagr.am") -> INSTAGRAM
+                hostMatches(host, "twitter.com") || hostMatches(host, "x.com") || hostMatches(host, "t.co") -> TWITTER_X
+                hostMatches(host, "facebook.com") || hostMatches(host, "fb.watch") || hostMatches(host, "fb.com") -> FACEBOOK
+                hostMatches(host, "reddit.com") || hostMatches(host, "redd.it") -> REDDIT
+                hostMatches(host, "tiktok.com") -> TIKTOK
+                hostMatches(host, "vimeo.com") -> VIMEO
+                pathLower.endsWith(".mp4") || pathLower.endsWith(".m3u8") ||
+                    pathLower.endsWith(".mp3") || pathLower.endsWith(".m4a") ||
+                    pathLower.endsWith(".webm") -> DIRECT
                 else -> OTHER
             }
         }

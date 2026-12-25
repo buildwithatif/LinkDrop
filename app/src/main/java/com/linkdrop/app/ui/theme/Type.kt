@@ -56,3 +56,10 @@ val MonoLogStyle = TextStyle(
     fontSize = 11.sp,
     lineHeight = 15.sp
 )
+
+val SectionLabelStyle = TextStyle(
+    fontWeight = FontWeight.Medium,
+    fontSize = 11.sp,
+    lineHeight = 14.sp,
+    letterSpacing = 0.8.sp
+)

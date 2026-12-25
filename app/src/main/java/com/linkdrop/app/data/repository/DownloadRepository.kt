@@ -151,4 +151,15 @@ class DownloadRepository(private val dao: DownloadDao) {
     suspend fun clearFailed() {
         dao.clearFailed()
     }
+
+    suspend fun findCompletedByUrl(url: String): DownloadItem? =
+        dao.findCompletedByUrl(url)?.toDomain()
+
+    suspend fun resetStuckActiveToPaused() {
+        dao.resetStuckActiveToPaused()
+    }
+
+    suspend fun restore(item: DownloadItem): Long {
+        return dao.insert(DownloadEntity.fromDomain(item))
+    }
 }

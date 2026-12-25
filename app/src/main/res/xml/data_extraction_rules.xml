@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Never back up optional API keys, cached downloads DB, or staging files -->
+        <exclude domain="file" path="datastore/" />
+        <exclude domain="database" path="linkdrop_db" />
+        <exclude domain="database" path="linkdrop_db-wal" />
+        <exclude domain="database" path="linkdrop_db-shm" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="datastore/" />
+        <exclude domain="database" path="linkdrop_db" />
+        <exclude domain="database" path="linkdrop_db-wal" />
+        <exclude domain="database" path="linkdrop_db-shm" />
+    </device-transfer>
+</data-extraction-rules>

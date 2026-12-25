@@ -24,8 +24,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.withLock
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
@@ -43,8 +42,9 @@ class DownloadService : Service() {
     private val pausedIds = ConcurrentHashMap.newKeySet<Long>()
     private val canceledIds = ConcurrentHashMap.newKeySet<Long>()
 
-    @Volatile
-    private var concurrencySemaphore = Semaphore(2)
+    private val permitMutex = kotlinx.coroutines.sync.Mutex()
+    private val waitingSlots = java.util.concurrent.ConcurrentLinkedQueue<kotlinx.coroutines.CompletableDeferred<Unit>>()
+    private var runningCount = 0
 
     @Volatile
     private var currentLimit = 2
@@ -88,6 +88,31 @@ class DownloadService : Service() {
         return START_NOT_STICKY
     }
 
+    private suspend fun acquireSlot(limit: Int) {
+        val waiter: kotlinx.coroutines.CompletableDeferred<Unit>? = permitMutex.withLock {
+            currentLimit = limit
+            if (runningCount < currentLimit) {
+                runningCount++
+                null
+            } else {
+                kotlinx.coroutines.CompletableDeferred<Unit>().also { waitingSlots.add(it) }
+            }
+        }
+        waiter?.await()
+    }
+
+    private suspend fun releaseSlot() {
+        permitMutex.withLock {
+            if (runningCount > 0) runningCount--
+            while (runningCount < currentLimit) {
+                val next = waitingSlots.poll() ?: break
+                if (next.complete(Unit)) {
+                    runningCount++
+                }
+            }
+        }
+    }
+
     private fun startForegroundSafely() {
         val notification = notificationHelper.buildSummaryNotification(max(1, activeJobs.size))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -109,28 +134,25 @@ class DownloadService : Service() {
         val job = serviceScope.launch {
             val prefs = app.settingsDataStore.current()
             val desired = prefs.maxConcurrentDownloads.coerceIn(1, 4)
-            if (desired != currentLimit) {
-                currentLimit = desired
-                concurrencySemaphore = Semaphore(desired)
-            }
 
             val item = app.downloadRepository.getById(id) ?: return@launch
             notificationHelper.preloadThumbnail(item.thumbnailUrl)
             app.downloadRepository.updateStatus(id, DownloadStatus.QUEUED)
             notificationHelper.notifyItemProgress(item.copy(status = DownloadStatus.QUEUED))
 
+            var slotAcquired = false
             try {
-                concurrencySemaphore.withPermit {
-                    if (canceledIds.contains(id) || pausedIds.contains(id)) return@withPermit
-                    val fresh = app.downloadRepository.getById(id) ?: return@withPermit
-                    executeDownloadWithFallbacks(
-                        item = fresh,
-                        turboAria2c = prefs.turboAria2cEnabled,
-                        concurrentFragments = prefs.concurrentFragments.coerceIn(1, 16),
-                        includePlaylists = prefs.includePlaylists,
-                        smartFolders = prefs.smartFolders
-                    )
-                }
+                acquireSlot(desired)
+                slotAcquired = true
+                if (canceledIds.contains(id) || pausedIds.contains(id)) return@launch
+                val fresh = app.downloadRepository.getById(id) ?: return@launch
+                executeDownloadWithFallbacks(
+                    item = fresh,
+                    turboAria2c = prefs.turboAria2cEnabled && app.isAria2cReady,
+                    concurrentFragments = prefs.concurrentFragments.coerceIn(1, 16),
+                    includePlaylists = prefs.includePlaylists,
+                    smartFolders = prefs.smartFolders
+                )
             } catch (_: CancellationException) {
                 // Handled by pause/cancel state updates
             } catch (e: Throwable) {
@@ -149,6 +171,7 @@ class DownloadService : Service() {
                     Log.e(TAG, "Download $id failed: $raw", e)
                 }
             } finally {
+                if (slotAcquired) releaseSlot()
                 activeJobs.remove(id)
                 processIds.remove(id)
                 maybeStopService()
@@ -195,22 +218,26 @@ class DownloadService : Service() {
 
         val firstErr = firstAttempt.exceptionOrNull()
         val firstMsg = firstErr?.message.orEmpty()
+        var effectiveErr: Throwable? = firstErr
+        var effectiveMsg: String = firstMsg
 
-        // Fallback A: aria2c SSL/cert.pem/network failure -> retry immediately with native yt-dlp -N 8
+        // Fallback A: aria2c SSL/cert.pem/network failure -> retry immediately with native yt-dlp -N
         if (turboAria2c) {
             Log.w(TAG, "aria2c failed for ${item.id}, retrying with native yt-dlp -N $concurrentFragments")
             val nativeRetry = runCatching {
                 executeYtDlpDownload(item, stagingDir, smartFolders, useAria2c = false, concurrentFragments = concurrentFragments, includePlaylists = includePlaylists, startTimeMs = System.currentTimeMillis() - 1000L)
             }
             if (nativeRetry.isSuccess || canceledIds.contains(item.id) || pausedIds.contains(item.id)) return
-            val retryMsg = nativeRetry.exceptionOrNull()?.message.orEmpty()
-            if (!Formatters.isOutdatedEngineError(retryMsg)) {
-                throw nativeRetry.exceptionOrNull() ?: firstErr!!
+            effectiveErr = nativeRetry.exceptionOrNull() ?: firstErr
+            effectiveMsg = effectiveErr?.message.orEmpty()
+            if (!Formatters.isOutdatedEngineError(effectiveMsg) && !Formatters.isOutdatedEngineError(firstMsg)) {
+                throw effectiveErr ?: IllegalStateException("Download failed")
             }
         }
 
         // Fallback B: Outdated yt-dlp (e.g. bundled 2025.11.12) -> auto-update NIGHTLY once and retry once
-        if (Formatters.isOutdatedEngineError(firstMsg) && !Formatters.isInstagramLoginWall(firstMsg)) {
+        val shouldUpdate = Formatters.isOutdatedEngineError(effectiveMsg) || Formatters.isOutdatedEngineError(firstMsg)
+        if (shouldUpdate && !Formatters.isInstagramLoginWall(effectiveMsg) && !Formatters.isInstagramLoginWall(firstMsg)) {
             app.downloadRepository.updateProgress(
                 id = item.id,
                 status = DownloadStatus.FETCHING,
@@ -228,7 +255,7 @@ class DownloadService : Service() {
             }
         }
 
-        throw firstErr ?: IllegalStateException("Download failed")
+        throw effectiveErr ?: IllegalStateException("Download failed")
     }
 
     private suspend fun executeDirectOkHttpDownload(item: DownloadItem, outputDir: File, smartFolders: Boolean) {
@@ -358,7 +385,7 @@ class DownloadService : Service() {
 
             if (useAria2c) {
                 addOption("--downloader", "libaria2c.so")
-                addOption("--downloader-args", "aria2c:-x 8 -k 1M --check-certificate=false")
+                addOption("--downloader-args", "aria2c:-x 8 -s 8 -k 1M -c --check-certificate=false")
             } else {
                 // Recommended by YTDLnis: native yt-dlp concurrent fragment downloads (fast & TLS-safe)
                 addOption("-N", concurrentFragments.toString())

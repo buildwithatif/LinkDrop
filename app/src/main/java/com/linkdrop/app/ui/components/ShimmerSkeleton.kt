@@ -20,10 +20,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.linkdrop.app.domain.model.SourcePlatform
 import com.linkdrop.app.ui.theme.StatusLive
+import com.linkdrop.app.ui.theme.pressScale
 
 @Composable
 fun FormatSheetLoading(
@@ -59,7 +62,10 @@ fun FormatSheetLoading(
                 Text(
                     text = stepText.ifBlank { "Resolving…" },
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics {
+                        liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
+                    }
                 )
                 Text(
                     text = "${platform.displayName} · $domain",
@@ -69,7 +75,10 @@ fun FormatSheetLoading(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            TextButton(onClick = onQuickDownload) {
+            TextButton(
+                onClick = onQuickDownload,
+                modifier = Modifier.pressScale(0.95f)
+            ) {
                 Text(
                     text = "Start $defaultQualityLabel",
                     style = MaterialTheme.typography.labelLarge,

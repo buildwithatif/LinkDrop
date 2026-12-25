@@ -62,12 +62,16 @@ import com.linkdrop.app.domain.model.MediaKind
 import com.linkdrop.app.domain.model.MediaMetadata
 import com.linkdrop.app.domain.model.PlaylistEntry
 import com.linkdrop.app.ui.theme.TabularLabelStyle
+import com.linkdrop.app.ui.theme.pressScale
 import com.linkdrop.app.util.Formatters
 
 sealed interface SheetUiState {
     data object Idle : SheetUiState
     data class Loading(val url: String, val step: String = "Resolving…") : SheetUiState
-    data class Ready(val metadata: MediaMetadata) : SheetUiState
+    data class Ready(
+        val metadata: MediaMetadata,
+        val alreadySavedPath: String? = null
+    ) : SheetUiState
     data class Error(
         val url: String,
         val message: String,
@@ -221,6 +225,32 @@ fun FormatSheetContent(
                             onDownloadSelected = onSelectPlaylist
                         )
                     } else {
+                        targetState.alreadySavedPath?.let { existingPath ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 4.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable {
+                                        com.linkdrop.app.util.FileActions.openFile(context, existingPath)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Already saved on device",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "Open →",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         SingleMediaSheetBody(
                             metadata = meta,
                             fastDownloadEnabled = fastDownloadEnabled,
@@ -648,9 +678,19 @@ private fun PlaylistSheetBody(
 
 @Composable
 private fun MinimalTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Column(
         modifier = Modifier
-            .clickable(onClick = onClick)
+            .pressScale(0.95f)
+            .clickable(
+                role = androidx.compose.ui.semantics.Role.Tab,
+                onClick = {
+                    if (!selected) {
+                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    }
+                    onClick()
+                }
+            )
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

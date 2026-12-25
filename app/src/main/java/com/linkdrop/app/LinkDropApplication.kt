@@ -64,12 +64,24 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
         private set
 
     @Volatile
+    var isAria2cReady: Boolean = false
+        private set
+
+    @Volatile
+    var isFfmpegReady: Boolean = false
+        private set
+
+    @Volatile
     var engineInitError: String? = null
         private set
 
     override fun onCreate() {
         super.onCreate()
         initNewPipeSafely()
+        appScope.launch(Dispatchers.IO) {
+            runCatching { downloadRepository.resetStuckActiveToPaused() }
+            runCatching { com.linkdrop.app.util.FileActions.cleanupAllOrphanedStaging(this@LinkDropApplication) }
+        }
         appScope.launch(Dispatchers.IO) {
             initNativeEnginesSafely()
         }
@@ -120,6 +132,7 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
 
         runCatching {
             FFmpeg.getInstance().init(this)
+            isFfmpegReady = true
         }.onFailure { err ->
             Log.e(TAG, "FFmpeg init failed", err)
             errors += "FFmpeg: ${err.localizedMessage}"
@@ -127,6 +140,7 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
 
         runCatching {
             Aria2c.getInstance().init(this)
+            isAria2cReady = true
         }.onFailure { err ->
             Log.e(TAG, "Aria2c init failed", err)
             errors += "aria2c: ${err.localizedMessage}"
@@ -164,7 +178,7 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
             return@withLock Result.failure(IllegalStateException(msg))
         }
 
-        _engineUpdateState.value = EngineUpdateState.Checking
+        if (!silent) _engineUpdateState.value = EngineUpdateState.Checking
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 val status = YoutubeDL.getInstance().updateYoutubeDL(
@@ -190,7 +204,7 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
             msg
         }.onFailure { err ->
             val msg = err.localizedMessage ?: "Failed to update yt-dlp"
-            _engineUpdateState.value = EngineUpdateState.Error(msg)
+            if (!silent) _engineUpdateState.value = EngineUpdateState.Error(msg)
             Log.e(TAG, "yt-dlp update failed", err)
         }
     }

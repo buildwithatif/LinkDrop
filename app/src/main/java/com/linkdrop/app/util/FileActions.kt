@@ -43,6 +43,37 @@ object FileActions {
         }
     }
 
+    fun cleanupAllOrphanedStaging(context: Context, maxAgeMs: Long = 24L * 60L * 60L * 1000L) {
+        runCatching {
+            val base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.cacheDir
+            val stagingRoot = File(base, "staging")
+            if (!stagingRoot.exists()) return
+            val cutoff = System.currentTimeMillis() - maxAgeMs
+            stagingRoot.listFiles()?.forEach { child ->
+                if (child.isDirectory && child.lastModified() < cutoff) {
+                    child.deleteRecursively()
+                }
+            }
+        }
+    }
+
+    fun mediaExists(context: Context, pathOrUri: String?): Boolean {
+        if (pathOrUri.isNullOrBlank()) return false
+        return runCatching {
+            if (pathOrUri.startsWith("content://")) {
+                context.contentResolver.query(
+                    Uri.parse(pathOrUri),
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    null,
+                    null,
+                    null
+                )?.use { it.moveToFirst() } ?: false
+            } else {
+                File(pathOrUri).exists()
+            }
+        }.getOrDefault(false)
+    }
+
     fun folderDisplayLabel(mediaKind: MediaKind, useSmartFolders: Boolean): String {
         return when {
             !useSmartFolders -> "Downloads/LinkDrop"

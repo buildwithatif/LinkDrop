@@ -104,7 +104,12 @@ class ShareActivity : ComponentActivity() {
     }
 
     private fun overrideActivityTransitionIfSupported() {
-        @Suppress("DEPRECATION")
-        overridePendingTransition(0, 0)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
     }
 }

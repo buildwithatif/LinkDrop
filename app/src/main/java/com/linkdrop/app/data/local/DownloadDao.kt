@@ -69,4 +69,10 @@ interface DownloadDao {
 
     @Query("DELETE FROM downloads WHERE status IN ('FAILED', 'CANCELED')")
     suspend fun clearFailed()
+
+    @Query("SELECT * FROM downloads WHERE sourceUrl = :url AND status = 'COMPLETED' ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun findCompletedByUrl(url: String): DownloadEntity?
+
+    @Query("UPDATE downloads SET status = 'PAUSED', speedText = '', etaSeconds = -1, updatedAt = :updatedAt WHERE status IN ('QUEUED', 'FETCHING', 'DOWNLOADING', 'MERGING')")
+    suspend fun resetStuckActiveToPaused(updatedAt: Long = System.currentTimeMillis())
 }

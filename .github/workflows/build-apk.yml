@@ -55,6 +55,9 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon
+
       - name: Build R8-shrunk arm64-v8a Release APK
         env:
           LINKDROP_KEYSTORE_PASSWORD: ${{ secrets.LINKDROP_KEYSTORE_PASSWORD }}
@@ -67,7 +70,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$GITHUB_REF" != refs/tags/* ]]; then
-            TAG="v1.3.0"
+            TAG="v1.4.0"
           fi
           OUT="LinkDrop-${TAG}-arm64-v8a-release.apk"
           cp app/build/outputs/apk/release/app-release.apk "$OUT"
@@ -92,16 +95,28 @@ jobs:
           SHA256: ${{ steps.apk.outputs.sha256 }}
         run: |
           cat <<'EOF' > release-notes.md
-          **LinkDrop v1.3.0** — faster downloads by default + `anti-slop-kit` polish pass (`linear.app` tokens, `emil-design-eng` motion, `impeccable` contrast & touch targets).
+          **LinkDrop v1.4.0** — deep engineering audit + YTDLnis/Android 15–16 upgrades + full `anti-slop-kit` native Compose polish (`apple-design`, `gestures`, `emil-design-eng`, `accessibility-engineering`, `vercel/linear DESIGN.md`, `taste-copywriting`).
 
-          ### Speed & Engine
-          - **External `aria2c` ON by default** (multi-connection acceleration; automatically falls back to native `yt-dlp -N 8` on any error).
-          - **Added `--http-chunk-size 10M` and `--buffer-size 16K`** to every `yt-dlp` request to bypass single-stream CDN throttling.
+          ### Features & UX
+          - **Search Downloads**: Filter by title, platform, or format right from the Downloads tab.
+          - **Swipe-to-Delete + Undo**: Swipe Completed/Failed items (or tap Delete on Home Recent!) with a two-phase `"Removed · Undo"` Snackbar that protects files until dismissal.
+          - **Duplicate Detection**: Format Sheet flags already-saved links with a one-tap `"Open →"` shortcut.
+          - **Actionable Notifications**: `Open` & `Share` actions on Completed, `Retry` + tap target on Failed, center-cropped square thumbnails via `LruCache`, and `CATEGORY_PROGRESS` silent updates.
+          - **Android 15/16 Polish**: Predictive back opt-in (`enableOnBackInvokedCallback`), dynamic status/nav bar icon contrast, dark `#010102` cold-launch window (no white flash), and single-source-of-truth Share Sheet scrim.
 
-          ### UI Polish (`anti-slop-kit`)
-          - **Linear `DESIGN.md` monochrome palette**: Deeper `#010102` OLED canvas, `#0F1011` surface, `#23252A` hairlines, `#27A644` status dot, and crisper `#8A8F98` / `#52525B` muted ink for better outdoor contrast.
-          - **Purposeful motion (`emil-design-eng`)**: Smooth `AnimatedContent` transition (`scale 0.98 → 1.0`, `180ms` ease-out) in the Share Sheet, spring-animated tab underline indicators, and smoothed determinate progress bars.
-          - **Accessibility (`impeccable`)**: Larger `40–44dp` touch targets on action icons across Download rows and the Share Sheet.
+          ### `anti-slop-kit` Design & Motion
+          - **Instant tactile response (`apple-design`)**: `pressScale` (`0.97f` on pointer-down, non-bouncy spring) + subtle haptic feedback across tabs, actions, and speed steppers.
+          - **Interruptible motion (`gestures` / `emil-design-eng`)**: `Crossfade` main tab switching, `AnimatedContent` empty/list states, `Modifier.animateItem()`, and `–`/`+` stepper controls for `-N` and parallel downloads.
+          - **Accessibility (`accessibility-engineering` / `impeccable`)**: Every remaining `28–32dp` icon button enlarged to `40–44dp`, `Role.Tab` semantics, `LiveRegionMode.Polite` loading status, and tabular numerals (`tnum`) on live tab counts.
+          - **Typography & Tokens (`vercel` / `linear` `DESIGN.md`)**: `0.8.sp`-tracked uppercase section labels and fixed `Theme.kt` token consistency.
+
+          ### Reliability, Security & Tests
+          - Fixed `SourcePlatform` host matching bug (`dropbox.com`/`netflix.com` previously matched `"X"`).
+          - Fixed `DownloadService` semaphore hot-swap concurrency race, added `isAria2cReady` check, `-s 8 -c` aria2c resume flags, and Fallback B checking both attempt errors.
+          - Fixed `LinkDropApplication` silent auto-update clobbering UI error state, added startup orphaned staging cleanup + stuck active download reset.
+          - Fixed `DownloadCards` sibling-divider root bug & `DownloadNotificationHelper` unbounded `Bitmap` cache leak.
+          - Added `data_extraction_rules.xml` excluding DataStore (optional Cobalt API key) from cloud backup.
+          - Added JVM unit tests (`UrlParserTest`, `SourcePlatformTest`, `FormattersTest`) executed automatically in CI.
           EOF
           echo "" >> release-notes.md
           echo "**SHA-256**: \`$SHA256\`" >> release-notes.md

@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -30,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -39,22 +39,29 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.linkdrop.app.EngineUpdateState
+import com.linkdrop.app.domain.model.DownloadItem
 import com.linkdrop.app.domain.model.DownloadStatus
 import com.linkdrop.app.domain.model.SourcePlatform
 import com.linkdrop.app.service.DownloadService
@@ -62,19 +69,25 @@ import com.linkdrop.app.ui.components.ActiveDownloadCard
 import com.linkdrop.app.ui.components.CompletedDownloadCard
 import com.linkdrop.app.ui.components.FailedDownloadCard
 import com.linkdrop.app.ui.components.FormatSheetContent
+import com.linkdrop.app.ui.theme.SectionLabelStyle
 import com.linkdrop.app.ui.theme.StatusLive
 import com.linkdrop.app.ui.theme.TabularLabelStyle
+import com.linkdrop.app.ui.theme.pressScale
 import com.linkdrop.app.util.FileActions
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
+    snackbarHostState: SnackbarHostState,
     onNavigateToDownloads: () -> Unit,
     onNavigateToSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val urlInput by viewModel.urlInput.collectAsState()
     val clipboardUrl by viewModel.clipboardUrl.collectAsState()
     val recent by viewModel.recentDownloads.collectAsState()
@@ -83,6 +96,24 @@ fun HomeScreen(
     val appUpdate by viewModel.availableAppUpdate.collectAsState()
     val sheetState by viewModel.sheetState.collectAsState()
     val isSheetVisible by viewModel.isSheetVisible.collectAsState()
+
+    fun deleteWithUndo(item: DownloadItem) {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        viewModel.removeFromDbOnly(item)
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val res = snackbarHostState.showSnackbar(
+                message = "Removed ${item.title.take(28)}",
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short
+            )
+            if (res == SnackbarResult.ActionPerformed) {
+                viewModel.restoreItem(item)
+            } else {
+                viewModel.deleteFileNow(item)
+            }
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -104,8 +135,9 @@ fun HomeScreen(
                 val isUpdating = engineState is EngineUpdateState.Checking
                 Row(
                     modifier = Modifier
+                        .pressScale(0.95f)
                         .clickable(onClick = onNavigateToSettings)
-                        .padding(vertical = 4.dp),
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -134,31 +166,34 @@ fun HomeScreen(
         // Subtle in-app update notice (only shown when newer GitHub release exists)
         appUpdate?.let { release ->
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val target = release.apkDownloadUrl ?: release.releaseUrl
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pressScale(0.985f)
+                            .clickable {
+                                val target = release.apkDownloadUrl ?: release.releaseUrl
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+                                }
                             }
-                        }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Update available · ${release.tagName}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = "Download →",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Update available · ${release.tagName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        Text(
+                            text = "Download →",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
 
@@ -168,9 +203,9 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
                         if (urlInput.isEmpty()) {
@@ -193,16 +228,24 @@ fun HomeScreen(
                                 imeAction = ImeAction.Go
                             ),
                             keyboardActions = KeyboardActions(
-                                onGo = { viewModel.fetchUrl(urlInput) }
+                                onGo = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.fetchUrl(urlInput)
+                                }
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
                     if (urlInput.isNotEmpty()) {
-                        IconButton(onClick = viewModel::clearInput, modifier = Modifier.size(32.dp)) {
+                        IconButton(
+                            onClick = viewModel::clearInput,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .pressScale(0.92f)
+                        ) {
                             Icon(
                                 Icons.Rounded.Clear,
-                                contentDescription = "Clear",
+                                contentDescription = "Clear link",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -213,14 +256,17 @@ fun HomeScreen(
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 val pasted = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
                                 if (!pasted.isNullOrBlank()) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     viewModel.onUrlInputChange(pasted.trim())
                                 }
                             },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier
+                                .size(44.dp)
+                                .pressScale(0.92f)
                         ) {
                             Icon(
                                 Icons.Rounded.ContentPaste,
-                                contentDescription = "Paste",
+                                contentDescription = "Paste link",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -234,6 +280,7 @@ fun HomeScreen(
 
                 Button(
                     onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         if (urlInput.isBlank()) {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             val pasted = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
@@ -246,7 +293,8 @@ fun HomeScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
+                        .height(48.dp)
+                        .pressScale(0.975f),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -270,8 +318,12 @@ fun HomeScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { viewModel.fetchUrl(detectedUrl) }
-                                .padding(top = 6.dp),
+                                .pressScale(0.985f)
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.fetchUrl(detectedUrl)
+                                }
+                                .padding(top = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -288,14 +340,19 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = "×",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            IconButton(
+                                onClick = viewModel::dismissClipboardCard,
                                 modifier = Modifier
-                                    .clickable(onClick = viewModel::dismissClipboardCard)
-                                    .padding(horizontal = 4.dp)
-                            )
+                                    .size(40.dp)
+                                    .pressScale(0.92f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss clipboard link",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -305,27 +362,29 @@ fun HomeScreen(
         // Quiet hairline-divided recent list
         if (recent.isNotEmpty()) {
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "RECENT",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = onNavigateToDownloads) {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "All",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = "RECENT",
+                            style = SectionLabelStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
                         )
+                        TextButton(onClick = onNavigateToDownloads) {
+                            Text(
+                                text = "View all",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
 
             items(recent, key = { it.id }) { item ->
@@ -336,20 +395,23 @@ fun HomeScreen(
                             if (it.status == DownloadStatus.PAUSED) DownloadService.resume(context, it.id)
                             else DownloadService.pause(context, it.id)
                         },
-                        onCancel = { DownloadService.cancel(context, it.id) }
+                        onCancel = { DownloadService.cancel(context, it.id) },
+                        modifier = Modifier.animateItem()
                     )
 
                     item.status == DownloadStatus.COMPLETED -> CompletedDownloadCard(
                         item = item,
                         onOpen = { FileActions.openFile(context, it.filePath) },
                         onShare = { FileActions.shareFile(context, it.filePath) },
-                        onDelete = { onNavigateToDownloads() }
+                        onDelete = ::deleteWithUndo,
+                        modifier = Modifier.animateItem()
                     )
 
                     else -> FailedDownloadCard(
                         item = item,
                         onRetry = { DownloadService.resume(context, it.id) },
-                        onDelete = { onNavigateToDownloads() }
+                        onDelete = ::deleteWithUndo,
+                        modifier = Modifier.animateItem()
                     )
                 }
             }

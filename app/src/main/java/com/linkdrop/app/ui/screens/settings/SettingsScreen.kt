@@ -196,9 +196,39 @@ fun SettingsScreen(
         item {
             SectionHeader("SPEED")
             Column(modifier = Modifier.padding(vertical = 10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Text("Concurrent fragments (-N)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Text("${prefs.concurrentFragments}", style = TabularLabelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Concurrent fragments (-N)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            if (prefs.concurrentFragments > 1) {
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                viewModel.setConcurrentFragments(prefs.concurrentFragments - 1)
+                            }
+                        },
+                        enabled = prefs.concurrentFragments > 1
+                    ) { Text("−", style = MaterialTheme.typography.titleMedium) }
+                    Text(
+                        "${prefs.concurrentFragments}",
+                        style = TabularLabelStyle,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    TextButton(
+                        onClick = {
+                            if (prefs.concurrentFragments < 16) {
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                viewModel.setConcurrentFragments(prefs.concurrentFragments + 1)
+                            }
+                        },
+                        enabled = prefs.concurrentFragments < 16
+                    ) { Text("+", style = MaterialTheme.typography.titleMedium) }
                 }
                 Slider(
                     value = prefs.concurrentFragments.toFloat(),
@@ -209,9 +239,39 @@ fun SettingsScreen(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Column(modifier = Modifier.padding(vertical = 10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Text("Parallel downloads", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Text("${prefs.maxConcurrentDownloads}", style = TabularLabelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Parallel downloads",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            if (prefs.maxConcurrentDownloads > 1) {
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                viewModel.setMaxConcurrentDownloads(prefs.maxConcurrentDownloads - 1)
+                            }
+                        },
+                        enabled = prefs.maxConcurrentDownloads > 1
+                    ) { Text("−", style = MaterialTheme.typography.titleMedium) }
+                    Text(
+                        "${prefs.maxConcurrentDownloads}",
+                        style = TabularLabelStyle,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    TextButton(
+                        onClick = {
+                            if (prefs.maxConcurrentDownloads < 4) {
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                viewModel.setMaxConcurrentDownloads(prefs.maxConcurrentDownloads + 1)
+                            }
+                        },
+                        enabled = prefs.maxConcurrentDownloads < 4
+                    ) { Text("+", style = MaterialTheme.typography.titleMedium) }
                 }
                 Slider(
                     value = prefs.maxConcurrentDownloads.toFloat(),
@@ -279,7 +339,7 @@ fun SettingsScreen(
 private fun SectionHeader(title: String) {
     Text(
         text = title,
-        style = MaterialTheme.typography.labelSmall,
+        style = com.linkdrop.app.ui.theme.SectionLabelStyle,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 4.dp)
     )

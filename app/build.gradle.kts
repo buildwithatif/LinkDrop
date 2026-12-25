@@ -14,8 +14,8 @@ android {
         applicationId = "com.linkdrop.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.3.0"
+        versionCode = 7
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -154,4 +154,7 @@ dependencies {
 
     // NewPipeExtractor (Fast-path YouTube / SoundCloud)
     implementation("com.github.teamnewpipe:newpipeextractor:v0.27.1")
+
+    // Unit Tests
+    testImplementation("junit:junit:4.13.2")
 }
