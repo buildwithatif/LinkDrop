@@ -47,16 +47,23 @@ class InstagramExtractorClient(
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
 
-    fun extract(url: String): MediaMetadata? {
-        val shortcode = shortcodeRegex.find(url)?.groupValues?.getOrNull(1) ?: return null
-        val mediaId = shortcodeToMediaId(shortcode) ?: return null
+    fun extract(url: String, diagnostics: MutableList<String>? = null): MediaMetadata? {
+        val shortcode = shortcodeRegex.find(url)?.groupValues?.getOrNull(1) ?: run {
+            diagnostics?.add("ig=invalid-shortcode")
+            return null
+        }
+        val mediaId = shortcodeToMediaId(shortcode) ?: run {
+            diagnostics?.add("ig=invalid-media-id")
+            return null
+        }
         val canonicalUrl = "https://www.instagram.com/reel/$shortcode/"
+        val postUrl = "https://www.instagram.com/p/$shortcode/"
 
         // Ephemeral in-memory cookie map scoped strictly to this single request (zero login, never persisted)
         val ephemeralCookies = mutableMapOf<String, String>()
 
         // 1. Fetch anonymous homepage to obtain public LSD token (same as yt-dlp _real_initialize)
-        val homeHtml = getText(
+        val homeResp = getText(
             url = "https://www.instagram.com/",
             headers = mapOf(
                 "User-Agent" to DESKTOP_UA,
@@ -65,21 +72,20 @@ class InstagramExtractorClient(
             ),
             cookies = ephemeralCookies
         )
-        val lsdToken = homeHtml?.let(::extractLsdToken)
+        val lsdToken = homeResp.body?.let(::extractLsdToken)
+        diagnostics?.add("home=${homeResp.statusTag},lsd=${if (lsdToken != null) "ok" else "miss"}")
 
         // 2. Call public ruling check to receive anonymous csrftoken cookie (same as yt-dlp _real_extract)
         val rulingUrl = "https://www.instagram.com/api/v1/web/get_ruling_for_content/?content_type=MEDIA&target_id=$mediaId"
-        val rulingBody = getText(
+        val rulingResp = getText(
             url = rulingUrl,
             headers = apiHeaders(referer = canonicalUrl),
             cookies = ephemeralCookies
         )
         val csrfToken = ephemeralCookies["csrftoken"]
-        if (rulingBody == null && csrfToken.isNullOrBlank()) {
-            // Continue — data-sjs HTML fallback below may still succeed without CSRF
-        }
+        diagnostics?.add("ruling=${rulingResp.statusTag},csrf=${if (!csrfToken.isNullOrBlank()) "ok" else "miss"}")
 
-        // 3. Call yt-dlp's exact logged-out Relay persisted query
+        // 3. Call yt-dlp's exact logged-out Relay persisted query (with required Sec-Fetch-* CORS headers)
         if (!lsdToken.isNullOrBlank()) {
             val variables = """{"media_id":"$mediaId"}"""
             val formBody = FormBody.Builder()
@@ -104,35 +110,95 @@ class InstagramExtractorClient(
                 headers = headers,
                 cookies = ephemeralCookies
             )
-            if (!gqlResp.isNullOrBlank()) {
-                parseGraphQlMedia(gqlResp, url, canonicalUrl, shortcode)?.let { return it }
+            val gqlBody = gqlResp.body
+            if (!gqlBody.isNullOrBlank()) {
+                val trimmed = gqlBody.trimStart()
+                if (!trimmed.startsWith("{")) {
+                    val kind = if (trimmed.startsWith("<")) "html" else "non-json"
+                    diagnostics?.add("gql=${gqlResp.statusTag}:$kind(${gqlBody.length})")
+                } else {
+                    val parsed = parseGraphQlMedia(gqlBody, url, canonicalUrl, shortcode)
+                    if (parsed != null) {
+                        diagnostics?.add("gql=${gqlResp.statusTag}:ok")
+                        return parsed
+                    }
+                    diagnostics?.add("gql=${gqlResp.statusTag}:${classifyEmptyGql(gqlBody)}")
+                }
+            } else {
+                diagnostics?.add("gql=${gqlResp.statusTag}:empty")
             }
         }
 
-        // 4. Fallback: parse <script data-sjs> embedded RelayPrefetchedStreamCache directly from webpage HTML
-        val pageHtml = getText(
-            url = canonicalUrl,
+        // 4a. Fallback: parse <script data-sjs> embedded RelayPrefetchedStreamCache from desktop webpage HTML
+        val chromePage = getText(
+            url = postUrl,
             headers = mapOf(
                 "User-Agent" to DESKTOP_UA,
                 "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
                 "Accept-Language" to "en-US,en;q=0.9",
                 "Sec-Fetch-Dest" to "document",
                 "Sec-Fetch-Mode" to "navigate",
-                "Sec-Fetch-Site" to "none"
+                "Sec-Fetch-Site" to "none",
+                "Sec-Fetch-User" to "?1",
+                "Upgrade-Insecure-Requests" to "1"
             ),
             cookies = ephemeralCookies
         )
-        if (!pageHtml.isNullOrBlank()) {
-            parseSjsPage(pageHtml, url, canonicalUrl, shortcode)?.let { return it }
+        if (!chromePage.body.isNullOrBlank()) {
+            if (chromePage.finalUrl.contains("/accounts/login")) {
+                diagnostics?.add("sjs-chrome=${chromePage.statusTag}:login-redir")
+            } else {
+                val parsed = parseSjsPage(chromePage.body, url, canonicalUrl, shortcode, mediaId)
+                if (parsed != null) {
+                    diagnostics?.add("sjs-chrome=${chromePage.statusTag}:ok")
+                    return parsed
+                }
+                diagnostics?.add("sjs-chrome=${chromePage.statusTag}:no-media(${chromePage.body.length})")
+            }
+        } else {
+            diagnostics?.add("sjs-chrome=${chromePage.statusTag}:empty")
+        }
+
+        // 4b. Fallback: Googlebot UA on /reel/<shortcode>/ (proven zero-login Android pattern from InstaDownload)
+        val botPage = getText(
+            url = canonicalUrl,
+            headers = mapOf(
+                "User-Agent" to GOOGLEBOT_UA,
+                "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+            ),
+            cookies = mutableMapOf()
+        )
+        if (!botPage.body.isNullOrBlank()) {
+            if (botPage.finalUrl.contains("/accounts/login")) {
+                diagnostics?.add("sjs-bot=${botPage.statusTag}:login-redir")
+            } else {
+                val parsed = parseSjsPage(botPage.body, url, canonicalUrl, shortcode, mediaId)
+                if (parsed != null) {
+                    diagnostics?.add("sjs-bot=${botPage.statusTag}:ok")
+                    return parsed
+                }
+                diagnostics?.add("sjs-bot=${botPage.statusTag}:no-media(${botPage.body.length})")
+            }
+        } else {
+            diagnostics?.add("sjs-bot=${botPage.statusTag}:empty")
         }
 
         return null
     }
 
+    private fun classifyEmptyGql(rawJson: String): String = runCatching {
+        val root = json.parseToJsonElement(rawJson).asObj() ?: return "bad-root"
+        val errMsg = root["errors"].asArr()?.firstOrNull().asObj()?.get("message").asStr()
+        if (!errMsg.isNullOrBlank()) return "err:${errMsg.take(40)}"
+        val media = root["data"].asObj()?.get("xig_polaris_media").asObj() ?: return "no-xig"
+        if (media["if_not_gated_logged_out"].asObj() == null) return "gated"
+        "no-video"
+    }.getOrDefault("parse-err")
+
     internal fun extractLsdToken(html: String): String? {
         eqmcRegex.find(html)?.groupValues?.getOrNull(1)?.let { eqmcRaw ->
             runCatching {
-                json.parseToJsonElement(eqmcRaw).jsonObject["l"]?.jsonPrimitive?.content
+                json.parseToJsonElement(eqmcRaw).asObj()?.get("l").asStr()
             }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
         }
         return lsdRegex.find(html)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
@@ -145,11 +211,11 @@ class InstagramExtractorClient(
         shortcode: String
     ): MediaMetadata? {
         return runCatching {
-            val root = json.parseToJsonElement(rawJson).jsonObject
-            val mediaNode = root["data"]?.jsonObject
-                ?.get("xig_polaris_media")?.jsonObject
+            val root = json.parseToJsonElement(rawJson).asObj() ?: return null
+            val mediaNode = root["data"].asObj()
+                ?.get("xig_polaris_media").asObj()
                 ?: return null
-            val product = mediaNode["if_not_gated_logged_out"]?.jsonObject
+            val product = mediaNode["if_not_gated_logged_out"].asObj()
                 ?: mediaNode
             buildMetadataFromProduct(product, originalUrl, canonicalUrl, shortcode)
         }.getOrNull()
@@ -159,36 +225,44 @@ class InstagramExtractorClient(
         html: String,
         originalUrl: String,
         canonicalUrl: String,
-        shortcode: String
+        shortcode: String,
+        expectedMediaId: String? = null
     ): MediaMetadata? {
         for (match in sjsRegex.findAll(html)) {
             val raw = match.groupValues.getOrNull(1) ?: continue
             if (!raw.contains("xig_polaris_media") && !raw.contains("video_versions")) continue
+            if (expectedMediaId != null && !raw.contains(expectedMediaId) && !raw.contains(shortcode)) continue
             val parsed = runCatching { json.parseToJsonElement(raw) }.getOrNull() ?: continue
-            val product = findPolarisProduct(parsed) ?: continue
+            val product = findPolarisProduct(parsed, expectedMediaId) ?: continue
             buildMetadataFromProduct(product, originalUrl, canonicalUrl, shortcode)?.let { return it }
         }
         return null
     }
 
-    private fun findPolarisProduct(element: JsonElement): JsonObject? {
+    private fun findPolarisProduct(element: JsonElement, expectedMediaId: String?): JsonObject? {
         when (element) {
             is JsonObject -> {
-                element["xig_polaris_media"]?.let { el ->
-                    if (el is JsonObject) {
-                        val gated = el["if_not_gated_logged_out"]
-                        if (gated is JsonObject) return gated
+                element["xig_polaris_media"].asObj()?.let { el ->
+                    val elPk = el["pk"].asStr() ?: el["id"].asStr()
+                    if (expectedMediaId == null || elPk == null || elPk == expectedMediaId) {
+                        val gated = el["if_not_gated_logged_out"].asObj()
+                        if (gated != null) return gated
                         return el
                     }
                 }
-                if (element["video_versions"] is JsonArray) return element
+                if (element["video_versions"] is JsonArray) {
+                    val pk = element["pk"].asStr() ?: element["id"].asStr()
+                    if (expectedMediaId == null || pk == expectedMediaId) {
+                        return element
+                    }
+                }
                 for ((_, v) in element) {
-                    findPolarisProduct(v)?.let { return it }
+                    findPolarisProduct(v, expectedMediaId)?.let { return it }
                 }
             }
             is JsonArray -> {
                 for (item in element) {
-                    findPolarisProduct(item)?.let { return it }
+                    findPolarisProduct(item, expectedMediaId)?.let { return it }
                 }
             }
             else -> Unit
@@ -202,36 +276,38 @@ class InstagramExtractorClient(
         canonicalUrl: String,
         shortcode: String
     ): MediaMetadata? {
-        val videoVersions = product["video_versions"]?.let { it as? JsonArray }
-        val bestVideo = videoVersions
-            ?.mapNotNull { it as? JsonObject }
+        val videoVersions = product["video_versions"].asArr()
+        val parsedVersions = videoVersions
+            ?.mapNotNull { it.asObj() }
             ?.mapNotNull { obj ->
-                val vUrl = obj["url"]?.jsonPrimitive?.content?.takeIf { it.startsWith("http") }
+                val vUrl = obj["url"].asStr()?.takeIf { it.startsWith("http") }
                     ?: return@mapNotNull null
-                val w = obj["width"]?.jsonPrimitive?.intOrNull ?: 0
-                val h = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
+                val w = obj["width"].asInt() ?: 0
+                val h = obj["height"].asInt() ?: 0
                 Triple(vUrl, w * h, h)
             }
-            ?.maxByOrNull { it.second }
+            .orEmpty()
+        val bestVideo = parsedVersions.maxByOrNull { it.second }
 
         val videoUrl = bestVideo?.first
-            ?: product["video_url"]?.jsonPrimitive?.content?.takeIf { it.startsWith("http") }
+            ?: product["video_url"].asStr()?.takeIf { it.startsWith("http") }
             ?: return null
 
         val height = bestVideo?.third?.takeIf { it > 0 }
         val qualityLabel = if (height != null) "${height}p MP4" else "Best MP4"
 
-        val thumb = product["image_versions2"]?.jsonObject
-            ?.get("candidates")?.let { it as? JsonArray }
-            ?.mapNotNull { it as? JsonObject }
+        val thumb = product["image_versions2"].asObj()
+            ?.get("candidates").asArr()
+            ?.mapNotNull { it.asObj() }
             ?.firstOrNull()
-            ?.get("url")?.jsonPrimitive?.content
-            ?: product["display_url"]?.jsonPrimitive?.content
+            ?.get("url").asStr()
+            ?: product["display_uri"].asStr()
+            ?: product["display_url"].asStr()
 
-        val uploader = product["user"]?.jsonObject?.get("username")?.jsonPrimitive?.content
-            ?: product["owner"]?.jsonObject?.get("username")?.jsonPrimitive?.content
+        val uploader = product["user"].asObj()?.get("username").asStr()
+            ?: product["owner"].asObj()?.get("username").asStr()
 
-        val caption = product["caption"]?.jsonObject?.get("text")?.jsonPrimitive?.content
+        val caption = product["caption"].asObj()?.get("text").asStr()
             ?.replace(Regex("""\s+"""), " ")
             ?.trim()
             ?.take(80)
@@ -239,7 +315,9 @@ class InstagramExtractorClient(
             ?: uploader?.let { "Video by $it" }
             ?: "Instagram Reel ($shortcode)"
 
-        val duration = product["video_duration"]?.jsonPrimitive?.doubleOrNull?.toLong() ?: 0L
+        val duration = product["video_duration"].asDouble()?.toLong()
+            ?: product["video_dash_manifest"].asStr()?.let(::parseDashDuration)
+            ?: 0L
 
         return MediaMetadata(
             originalUrl = originalUrl,
@@ -273,6 +351,15 @@ class InstagramExtractorClient(
         )
     }
 
+    internal fun parseDashDuration(manifest: String): Long? {
+        val m = DASH_DURATION_REGEX.find(manifest) ?: return null
+        val (h, min, sec) = m.destructured
+        val total = (h.toDoubleOrNull() ?: 0.0) * 3600 +
+            (min.toDoubleOrNull() ?: 0.0) * 60 +
+            (sec.toDoubleOrNull() ?: 0.0)
+        return total.toLong().takeIf { it > 0L }
+    }
+
     private fun apiHeaders(referer: String): Map<String, String> = mapOf(
         "User-Agent" to DESKTOP_UA,
         "X-IG-App-ID" to WEB_APP_ID,
@@ -281,14 +368,23 @@ class InstagramExtractorClient(
         "Origin" to "https://www.instagram.com",
         "Referer" to referer,
         "Accept" to "*/*",
-        "Accept-Language" to "en-US,en;q=0.9"
+        "Accept-Language" to "en-US,en;q=0.9",
+        "Sec-Fetch-Dest" to "empty",
+        "Sec-Fetch-Mode" to "cors",
+        "Sec-Fetch-Site" to "same-origin"
+    )
+
+    private data class HttpTextResponse(
+        val statusTag: String,
+        val finalUrl: String,
+        val body: String?
     )
 
     private fun getText(
         url: String,
         headers: Map<String, String>,
         cookies: MutableMap<String, String>
-    ): String? = runCatching {
+    ): HttpTextResponse = try {
         val reqBuilder = Request.Builder().url(url).get()
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         if (cookies.isNotEmpty()) {
@@ -296,17 +392,19 @@ class InstagramExtractorClient(
         }
         client.newCall(reqBuilder.build()).execute().use { resp ->
             collectCookies(resp.headers("Set-Cookie"), cookies)
-            if (!resp.isSuccessful) return null
-            resp.body?.string()?.take(1_500_000)
+            val body = if (resp.isSuccessful) resp.body?.string()?.take(2_000_000) else null
+            HttpTextResponse("HTTP ${resp.code}", resp.request.url.toString(), body)
         }
-    }.getOrNull()
+    } catch (e: Exception) {
+        HttpTextResponse("ERR:${e.javaClass.simpleName}", url, null)
+    }
 
     private fun postForm(
         url: String,
         formBody: FormBody,
         headers: Map<String, String>,
         cookies: MutableMap<String, String>
-    ): String? = runCatching {
+    ): HttpTextResponse = try {
         val reqBuilder = Request.Builder().url(url).post(formBody)
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         if (cookies.isNotEmpty()) {
@@ -314,10 +412,12 @@ class InstagramExtractorClient(
         }
         client.newCall(reqBuilder.build()).execute().use { resp ->
             collectCookies(resp.headers("Set-Cookie"), cookies)
-            if (!resp.isSuccessful) return null
-            resp.body?.string()?.take(1_000_000)
+            val body = if (resp.isSuccessful) resp.body?.string()?.take(1_500_000) else null
+            HttpTextResponse("HTTP ${resp.code}", resp.request.url.toString(), body)
         }
-    }.getOrNull()
+    } catch (e: Exception) {
+        HttpTextResponse("ERR:${e.javaClass.simpleName}", url, null)
+    }
 
     private fun collectCookies(setCookies: List<String>, target: MutableMap<String, String>) {
         for (raw in setCookies) {
@@ -333,6 +433,14 @@ class InstagramExtractorClient(
         }
     }
 
+    private fun JsonElement?.asObj(): JsonObject? = this as? JsonObject
+    private fun JsonElement?.asArr(): JsonArray? = this as? JsonArray
+    private fun JsonElement?.asStr(): String? = (this as? kotlinx.serialization.json.JsonPrimitive)
+        ?.takeIf { this !is kotlinx.serialization.json.JsonNull }
+        ?.content
+    private fun JsonElement?.asInt(): Int? = (this as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull
+    private fun JsonElement?.asDouble(): Double? = (this as? kotlinx.serialization.json.JsonPrimitive)?.doubleOrNull
+
     companion object {
         private const val ENCODING_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
         private const val WEB_APP_ID = "936619743392459"
@@ -340,6 +448,9 @@ class InstagramExtractorClient(
         private const val DOC_ID = "27130156389949648"
         private const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        private const val GOOGLEBOT_UA = "Googlebot/2.1 (+http://www.google.com/bot.html)"
+        private val DASH_DURATION_REGEX =
+            Regex("""mediaPresentationDuration="PT(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?"""")
 
         fun shortcodeToMediaId(rawShortcode: String): String? {
             val code = if (rawShortcode.length > 28) rawShortcode.dropLast(28) else rawShortcode

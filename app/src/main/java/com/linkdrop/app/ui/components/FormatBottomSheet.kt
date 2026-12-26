@@ -173,11 +173,13 @@ fun FormatSheetContent(
                 }
 
                 is SheetUiState.Error -> {
+                    var showLog by remember(targetState.rawLog) { mutableStateOf(false) }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 24.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
                             text = targetState.message,
@@ -207,6 +209,44 @@ fun FormatSheetContent(
                             if (targetState.showUpdateEngine) {
                                 TextButton(onClick = onUpdateEngine) {
                                     Text("Update yt-dlp", color = MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                            if (targetState.rawLog.isNotBlank()) {
+                                Spacer(modifier = Modifier.weight(1f))
+                                TextButton(onClick = { showLog = !showLog }) {
+                                    Text(
+                                        if (showLog) "Hide" else "Details",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        AnimatedVisibility(visible = showLog && targetState.rawLog.isNotBlank()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = targetState.rawLog,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("LinkDrop Log", targetState.rawLog))
+                                        Toast.makeText(context, "Log copied", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.align(Alignment.End)
+                                ) {
+                                    Text("Copy log", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }

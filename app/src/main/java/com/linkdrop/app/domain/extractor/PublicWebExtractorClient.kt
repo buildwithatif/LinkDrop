@@ -72,16 +72,33 @@ class PublicWebExtractorClient(
         RegexOption.IGNORE_CASE
     )
 
-    fun extractInstagramEmbed(url: String): MediaMetadata? {
+    private val embedInitRegex = Regex(
+        """"init",\[\],\[(.*?)\]\],""",
+        RegexOption.DOT_MATCHES_ALL
+    )
+    private val embedJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+    fun extractInstagramEmbed(url: String, diagnostics: MutableList<String>? = null): MediaMetadata? {
         val shortcode = igShortcodeRegex.find(url)?.groupValues?.getOrNull(1) ?: return null
         val candidates = listOf(
-            "https://www.instagram.com/reel/$shortcode/embed/captioned/",
-            "https://www.instagram.com/p/$shortcode/embed/captioned/",
-            "https://www.instagram.com/reel/$shortcode/embed/"
+            "p" to "https://www.instagram.com/p/$shortcode/embed/captioned/",
+            "reel" to "https://www.instagram.com/reel/$shortcode/embed/captioned/",
+            "reel-plain" to "https://www.instagram.com/reel/$shortcode/embed/"
         )
 
-        for (embedUrl in candidates) {
-            val html = fetchInstagramEmbedHtml(embedUrl) ?: continue
+        for ((tag, embedUrl) in candidates) {
+            val (statusTag, html) = fetchInstagramEmbedHtml(embedUrl)
+            if (html.isNullOrBlank()) {
+                diagnostics?.add("embed-$tag=$statusTag")
+                continue
+            }
+
+            // Prefer Cobalt's structured "init",[],[...]] -> contextJSON parser
+            parseInstagramEmbedInitJson(html, url, shortcode)?.let {
+                diagnostics?.add("embed-$tag=$statusTag:init-ok")
+                return it
+            }
+
             val normalizedHtml = html
                 .replace("\\\\\"", "\"")
                 .replace("\\\"", "\"")
@@ -91,7 +108,10 @@ class PublicWebExtractorClient(
                 ?: igVideoVersionsRegex.find(normalizedHtml)?.groupValues?.getOrNull(1)
                 ?: igVideoTagSrcRegex.find(normalizedHtml)?.groupValues?.getOrNull(1)
                 ?: directMediaRegex.find(normalizedHtml)?.value
-                ?: continue
+            if (rawVideo == null) {
+                diagnostics?.add("embed-$tag=$statusTag:no-video(${html.length})")
+                continue
+            }
             val videoUrl = unescapeJsonUrl(rawVideo)
             if (!videoUrl.startsWith("http")) continue
 
@@ -107,11 +127,54 @@ class PublicWebExtractorClient(
                 ?.take(80)
                 ?: "Instagram Reel ($shortcode)"
 
+            diagnostics?.add("embed-$tag=$statusTag:regex-ok")
             return buildInstagramMetadata(url, shortcode, caption, thumb, videoUrl)
         }
 
         return null
     }
+
+    internal fun parseInstagramEmbedInitJson(
+        html: String,
+        originalUrl: String,
+        shortcode: String
+    ): MediaMetadata? = runCatching {
+        val initPayload = embedInitRegex.find(html)?.groupValues?.getOrNull(1) ?: return null
+        val initObj = embedJson.parseToJsonElement(initPayload) as? kotlinx.serialization.json.JsonObject
+            ?: return null
+        val contextRaw = (initObj["contextJSON"] as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeIf { it !is kotlinx.serialization.json.JsonNull }
+            ?.content ?: return null
+        val contextObj = embedJson.parseToJsonElement(contextRaw) as? kotlinx.serialization.json.JsonObject
+            ?: return null
+        val gqlData = contextObj["gql_data"] as? kotlinx.serialization.json.JsonObject ?: return null
+        val media = (gqlData["shortcode_media"] as? kotlinx.serialization.json.JsonObject)
+            ?: (gqlData["xdt_shortcode_media"] as? kotlinx.serialization.json.JsonObject)
+            ?: return null
+
+        val videoUrl = (media["video_url"] as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeIf { it !is kotlinx.serialization.json.JsonNull }
+            ?.content?.takeIf { it.startsWith("http") }
+            ?: return null
+        val thumb = (media["display_url"] as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeIf { it !is kotlinx.serialization.json.JsonNull }
+            ?.content
+        val uploader = (media["owner"] as? kotlinx.serialization.json.JsonObject)
+            ?.get("username")?.let { it as? kotlinx.serialization.json.JsonPrimitive }
+            ?.takeIf { it !is kotlinx.serialization.json.JsonNull }
+            ?.content
+        val caption = (media["edge_media_to_caption"] as? kotlinx.serialization.json.JsonObject)
+            ?.get("edges")?.let { it as? kotlinx.serialization.json.JsonArray }
+            ?.firstOrNull()?.let { it as? kotlinx.serialization.json.JsonObject }
+            ?.get("node")?.let { it as? kotlinx.serialization.json.JsonObject }
+            ?.get("text")?.let { it as? kotlinx.serialization.json.JsonPrimitive }
+            ?.takeIf { it !is kotlinx.serialization.json.JsonNull }
+            ?.content?.replace(Regex("""\s+"""), " ")?.trim()?.take(80)?.takeIf { it.isNotBlank() }
+            ?: uploader?.let { "Video by $it" }
+            ?: "Instagram Reel ($shortcode)"
+
+        buildInstagramMetadata(originalUrl, shortcode, caption, thumb, videoUrl)
+    }.getOrNull()
 
     private fun buildInstagramMetadata(
         originalUrl: String,
@@ -147,24 +210,27 @@ class PublicWebExtractorClient(
         )
     )
 
-    private fun fetchInstagramEmbedHtml(url: String): String? {
+    private fun fetchInstagramEmbedHtml(url: String): Pair<String, String?> {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", DESKTOP_USER_AGENT)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .header("Referer", "https://www.instagram.com/")
-            .header("Sec-Fetch-Dest", "iframe")
+            .header("Accept-Language", "en-GB,en;q=0.9")
+            .header("Sec-Fetch-Dest", "document")
             .header("Sec-Fetch-Mode", "navigate")
-            .header("Sec-Fetch-Site", "cross-site")
+            .header("Sec-Fetch-Site", "none")
+            .header("Sec-Fetch-User", "?1")
+            .header("Upgrade-Insecure-Requests", "1")
             .get()
             .build()
-        return runCatching {
+        return try {
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                resp.body?.string()?.take(900_000)
+                val body = if (resp.isSuccessful) resp.body?.string()?.take(900_000) else null
+                "HTTP ${resp.code}" to body
             }
-        }.getOrNull()
+        } catch (e: Exception) {
+            "ERR:${e.javaClass.simpleName}" to null
+        }
     }
 
     fun extract(url: String, platform: SourcePlatform): MediaMetadata? {

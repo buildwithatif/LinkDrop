@@ -24,6 +24,9 @@ local.properties
 *.keystore
 *.p12
 *.pem
+*.b64
+*.key
+keystore-password*
 google-services.json
 firebase-applet-config.json
 

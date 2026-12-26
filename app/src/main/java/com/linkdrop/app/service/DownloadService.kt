@@ -273,10 +273,15 @@ class DownloadService : Service() {
             etaSeconds = -1L
         )
 
-        val request = Request.Builder()
+        val reqBuilder = Request.Builder()
             .url(targetUrl)
             .header("User-Agent", OkHttpNewPipeDownloader.MOBILE_USER_AGENT)
-            .build()
+        if (targetUrl.contains("cdninstagram.com", ignoreCase = true) ||
+            targetUrl.contains("fbcdn.net", ignoreCase = true)
+        ) {
+            reqBuilder.header("Referer", "https://www.instagram.com/")
+        }
+        val request = reqBuilder.build()
 
         app.okHttpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {

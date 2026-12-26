@@ -70,7 +70,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$GITHUB_REF" != refs/tags/* ]]; then
-            TAG="v1.5.2"
+            TAG="v1.5.3"
           fi
           OUT="LinkDrop-${TAG}-arm64-v8a-release.apk"
           cp app/build/outputs/apk/release/app-release.apk "$OUT"
@@ -95,16 +95,18 @@ jobs:
           SHA256: ${{ steps.apk.outputs.sha256 }}
         run: |
           cat <<'EOF' > release-notes.md
-          **LinkDrop v1.5.2** — real fix for 2026 zero-login Instagram Reel downloads on Android.
+          **LinkDrop v1.5.3** — fixes the root cause behind zero-login Instagram Reel failures (verified live against Instagram's endpoints).
 
-          ### Root Cause Fixed (from `yt-dlp` `instagram.py` + `instaloader#2738`)
-          - On Android (`youtubedl-android`), `curl_cffi` impersonation isn't available, so `yt-dlp` **completely skipped** its working logged-out GraphQL query (`PolarisLoggedOutDesktopWWWPostRootContentQuery`, `doc_id=27130156389949648`).
-          - Added native Kotlin/OkHttp **`InstagramExtractorClient`** that executes that exact 3-step logged-out flow directly on Android (zero login, zero accounts, zero persisted cookies):
-            1. Decodes shortcode → numeric `media_id` (`BigInteger` base-64).
-            2. Fetches anonymous homepage `lsd` token + `get_ruling_for_content` CSRF cookie (ephemeral, discarded immediately).
-            3. Calls `POST /api/graphql` (`doc_id=27130156389949648`) and parses `data.xig_polaris_media.if_not_gated_logged_out` (picking highest-res `video_versions` MP4!).
-          - Added `<script data-sjs>` embedded JSON parser fallback (`RelayPrefetchedStreamCache`), matching `yt-dlp` & Scrapfly 2026.
-          - Removed deprecated `query_hash` endpoint and hid the misleading `Update yt-dlp` button on Instagram login-wall errors.
+          ### What Was Actually Broken in v1.5.2
+          - `POST /api/graphql` was missing `Sec-Fetch-Dest: empty`, `Sec-Fetch-Mode: cors`, and `Sec-Fetch-Site: same-origin` headers — causing Instagram to return **HTTP 200 with HTML** instead of JSON (silently discarded).
+          - Safe JSON parsing: fixed crashes on `JsonNull` fields (`caption: null`, `owner: null`, `video_duration: null`) and added DASH manifest duration parsing + `mediaId` check so related Reels are never picked by mistake.
+
+          ### Improvements
+          - Added **`Googlebot/2.1`** `data-sjs` fallback (same pattern used by open-source zero-login Android client `InstaDownload`).
+          - Upgraded `/embed/captioned/` parser to Cobalt's structured `"init",[],... → contextJSON` JSON parser.
+          - Added `Referer: https://www.instagram.com/` header on Instagram CDN direct downloads.
+          - Added collapsible **Details / Copy log** button in the error sheet so any future failure shows the exact HTTP status per tier.
+          - Hardened `.gitignore` (`*.b64`, `*.key`, `keystore-password*`).
           - **In-place update ready**: Install straight inside LinkDrop `v1.5.0+`!
           EOF
           echo "" >> release-notes.md

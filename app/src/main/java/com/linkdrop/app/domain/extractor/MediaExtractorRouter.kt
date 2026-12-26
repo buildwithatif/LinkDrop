@@ -64,17 +64,22 @@ class MediaExtractorRouter(
         }
 
         // Instagram fast path: race yt-dlp's native logged-out GraphQL + data-sjs, /embed/captioned/, and optional Cobalt
+        val igDiagnostics = java.util.Collections.synchronizedList(mutableListOf<String>())
         if (platform == SourcePlatform.INSTAGRAM) {
             onStatus("Fetching Instagram Reel…")
             val igFast = coroutineScope {
                 val gqlJob = async {
                     withTimeoutOrNull(9_000L) {
-                        runCatching { instagramClient.extract(resolvedUrl) }.getOrNull()
-                    }
+                        runCatching { instagramClient.extract(resolvedUrl, igDiagnostics) }
+                            .onFailure { igDiagnostics.add("ig-exc=${it.javaClass.simpleName}") }
+                            .getOrNull()
+                    }.also { if (it == null && igDiagnostics.none { d -> d.startsWith("gql=") || d.startsWith("sjs-") }) igDiagnostics.add("ig=timeout") }
                 }
                 val embedJob = async {
                     withTimeoutOrNull(6_000L) {
-                        runCatching { publicWebClient.extractInstagramEmbed(resolvedUrl) }.getOrNull()
+                        runCatching { publicWebClient.extractInstagramEmbed(resolvedUrl, igDiagnostics) }
+                            .onFailure { igDiagnostics.add("embed-exc=${it.javaClass.simpleName}") }
+                            .getOrNull()
                     }
                 }
                 val cobaltJob = if (prefs.cobaltApiUrl.isNotBlank()) {
@@ -88,7 +93,7 @@ class MediaExtractorRouter(
                                     apiKey = prefs.cobaltApiKey,
                                     preferredQuality = prefs.defaultVideoQuality.cobaltQuality
                                 )
-                            }.getOrNull()
+                            }.onFailure { igDiagnostics.add("cobalt-exc=${it.javaClass.simpleName}") }.getOrNull()
                         }
                     }
                 } else null
@@ -160,14 +165,28 @@ class MediaExtractorRouter(
             return@withContext Result.success(sniffResult)
         }
 
+        val diagSuffix = if (platform == SourcePlatform.INSTAGRAM && igDiagnostics.isNotEmpty()) {
+            "\n[debug] " + igDiagnostics.joinToString(" | ") +
+                if (ytDlpTimedOut) " | ytdlp=timeout" else ""
+        } else {
+            ""
+        }
+
+        val primaryMessage = when {
+            ytDlpError != null -> ytDlpError!!.message ?: ytDlpError!!.javaClass.simpleName
+            ytDlpTimedOut && platform == SourcePlatform.INSTAGRAM ->
+                "ERROR: [Instagram] Timed out fetching this Instagram Reel. Tap Retry or try again."
+            platform == SourcePlatform.INSTAGRAM ->
+                "ERROR: [Instagram] empty media response — login required for this Reel."
+            else ->
+                "Could not find a public downloadable stream for this link."
+        }
+
         Result.failure(
-            ytDlpError ?: when {
-                ytDlpTimedOut && platform == SourcePlatform.INSTAGRAM ->
-                    IllegalStateException("Timed out fetching this Instagram Reel. Tap Retry or try again.")
-                platform == SourcePlatform.INSTAGRAM ->
-                    IllegalStateException("ERROR: [Instagram] empty media response — login required for this Reel.")
-                else ->
-                    IllegalStateException("Could not find a public downloadable stream for this link.")
+            if (diagSuffix.isNotEmpty()) {
+                IllegalStateException(primaryMessage + diagSuffix, ytDlpError)
+            } else {
+                ytDlpError ?: IllegalStateException(primaryMessage)
             }
         )
     }
