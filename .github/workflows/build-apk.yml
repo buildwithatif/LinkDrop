@@ -70,7 +70,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$GITHUB_REF" != refs/tags/* ]]; then
-            TAG="v1.5.1"
+            TAG="v1.5.2"
           fi
           OUT="LinkDrop-${TAG}-arm64-v8a-release.apk"
           cp app/build/outputs/apk/release/app-release.apk "$OUT"
@@ -95,17 +95,17 @@ jobs:
           SHA256: ${{ steps.apk.outputs.sha256 }}
         run: |
           cat <<'EOF' > release-notes.md
-          **LinkDrop v1.5.1** — critical UI overlap fix + Instagram Reel extraction improvements.
+          **LinkDrop v1.5.2** — real fix for 2026 zero-login Instagram Reel downloads on Android.
 
-          ### Fixes
-          - **Fixed Format Sheet overlap**: Wrapped `SingleMediaSheetBody` and the `Ready` state inside a vertical `Column` (with scroll support) so `AnimatedContent` never stacks the thumbnail, quality rows, and Download button on top of each other.
-          - **Improved zero-login Instagram Reel extraction**:
-            - Added `Sec-Fetch-*` + `Referer` headers on public `/embed/captioned/` requests.
-            - Added parsing for double-escaped `contextJSON`, `video_versions`, and `<video src="...">`.
-            - Added anonymous public GraphQL fallback (`X-IG-App-ID` public query, zero login/cookies).
-            - Extended `yt-dlp` Instagram timeout (`12s → 18s`) and separated timeout errors from real login walls.
-            - Stripped Instagram `cnvx` and `efg` share-tracking parameters for cleaner URLs.
-          - **In-place update ready**: Signed with the permanent LinkDrop release key — updates directly inside LinkDrop `v1.5.0+`.
+          ### Root Cause Fixed (from `yt-dlp` `instagram.py` + `instaloader#2738`)
+          - On Android (`youtubedl-android`), `curl_cffi` impersonation isn't available, so `yt-dlp` **completely skipped** its working logged-out GraphQL query (`PolarisLoggedOutDesktopWWWPostRootContentQuery`, `doc_id=27130156389949648`).
+          - Added native Kotlin/OkHttp **`InstagramExtractorClient`** that executes that exact 3-step logged-out flow directly on Android (zero login, zero accounts, zero persisted cookies):
+            1. Decodes shortcode → numeric `media_id` (`BigInteger` base-64).
+            2. Fetches anonymous homepage `lsd` token + `get_ruling_for_content` CSRF cookie (ephemeral, discarded immediately).
+            3. Calls `POST /api/graphql` (`doc_id=27130156389949648`) and parses `data.xig_polaris_media.if_not_gated_logged_out` (picking highest-res `video_versions` MP4!).
+          - Added `<script data-sjs>` embedded JSON parser fallback (`RelayPrefetchedStreamCache`), matching `yt-dlp` & Scrapfly 2026.
+          - Removed deprecated `query_hash` endpoint and hid the misleading `Update yt-dlp` button on Instagram login-wall errors.
+          - **In-place update ready**: Install straight inside LinkDrop `v1.5.0+`!
           EOF
           echo "" >> release-notes.md
           echo "**SHA-256**: \`$SHA256\`" >> release-notes.md

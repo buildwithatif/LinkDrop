@@ -108,12 +108,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }.onFailure { err ->
                 val rawErr = err.message.orEmpty()
+                val isIgWall = Formatters.isInstagramLoginWall(rawErr)
                 _sheetState.value = SheetUiState.Error(
                     url = cleaned,
                     message = Formatters.humanReadableError(rawErr),
                     rawLog = rawErr,
-                    showUpdateEngine = Formatters.isOutdatedEngineError(rawErr),
-                    showCobaltHint = Formatters.isInstagramLoginWall(rawErr)
+                    showUpdateEngine = Formatters.isOutdatedEngineError(rawErr) && !isIgWall,
+                    showCobaltHint = isIgWall
                 )
             }
         }

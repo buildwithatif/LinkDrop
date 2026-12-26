@@ -110,48 +110,7 @@ class PublicWebExtractorClient(
             return buildInstagramMetadata(url, shortcode, caption, thumb, videoUrl)
         }
 
-        // Anonymous public GraphQL query fallback (no login, no cookies)
-        extractInstagramPublicGraphQl(url, shortcode)?.let { return it }
-
         return null
-    }
-
-    private fun extractInstagramPublicGraphQl(url: String, shortcode: String): MediaMetadata? {
-        val variables = """{"shortcode":"$shortcode","fetch_comment_count":0}"""
-        val encoded = java.net.URLEncoder.encode(variables, "UTF-8")
-        val gqlUrl = "https://www.instagram.com/graphql/query/?query_hash=b3055c01b4b222b8a47dc12b090e4e64&variables=$encoded"
-        val req = Request.Builder()
-            .url(gqlUrl)
-            .header("User-Agent", DESKTOP_USER_AGENT)
-            .header("Accept", "*/*")
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .header("X-IG-App-ID", "936619743392459")
-            .header("X-Requested-With", "XMLHttpRequest")
-            .header("Referer", "https://www.instagram.com/reel/$shortcode/")
-            .get()
-            .build()
-
-        val body = runCatching {
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                resp.body?.string()?.take(500_000)
-            }
-        }.getOrNull() ?: return null
-
-        val rawVideo = igVideoUrlJsonRegex.find(body)?.groupValues?.getOrNull(1)
-            ?: igVideoVersionsRegex.find(body)?.groupValues?.getOrNull(1)
-            ?: return null
-        val videoUrl = unescapeJsonUrl(rawVideo)
-        if (!videoUrl.startsWith("http")) return null
-
-        val thumb = igDisplayUrlJsonRegex.find(body)?.groupValues?.getOrNull(1)
-            ?.let { unescapeJsonUrl(it) }
-        val caption = igCaptionJsonRegex.find(body)?.groupValues?.getOrNull(1)
-            ?.let { unescapeJsonUrl(it) }
-            ?.take(80)
-            ?: "Instagram Reel ($shortcode)"
-
-        return buildInstagramMetadata(url, shortcode, caption, thumb, videoUrl)
     }
 
     private fun buildInstagramMetadata(

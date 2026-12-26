@@ -19,6 +19,7 @@ class MediaExtractorRouter(
     private val ytDlpClient: YtDlpExtractorClient = YtDlpExtractorClient(context.applicationContext as? LinkDropApplication),
     private val cobaltClient: CobaltFallbackClient = CobaltFallbackClient(),
     private val publicWebClient: PublicWebExtractorClient = PublicWebExtractorClient(),
+    private val instagramClient: InstagramExtractorClient = InstagramExtractorClient(),
     private val webViewSniffer: WebViewStreamSniffer = WebViewStreamSniffer(context)
 ) {
 
@@ -62,18 +63,23 @@ class MediaExtractorRouter(
             }
         }
 
-        // Instagram fast path: race public /embed/captioned/ against Cobalt (if configured) BEFORE heavy yt-dlp
+        // Instagram fast path: race yt-dlp's native logged-out GraphQL + data-sjs, /embed/captioned/, and optional Cobalt
         if (platform == SourcePlatform.INSTAGRAM) {
-            onStatus("Trying Instagram embed…")
+            onStatus("Fetching Instagram Reel…")
             val igFast = coroutineScope {
+                val gqlJob = async {
+                    withTimeoutOrNull(9_000L) {
+                        runCatching { instagramClient.extract(resolvedUrl) }.getOrNull()
+                    }
+                }
                 val embedJob = async {
-                    withTimeoutOrNull(5_000L) {
+                    withTimeoutOrNull(6_000L) {
                         runCatching { publicWebClient.extractInstagramEmbed(resolvedUrl) }.getOrNull()
                     }
                 }
                 val cobaltJob = if (prefs.cobaltApiUrl.isNotBlank()) {
                     async {
-                        withTimeoutOrNull(6_000L) {
+                        withTimeoutOrNull(7_000L) {
                             runCatching {
                                 cobaltClient.extract(
                                     targetUrl = resolvedUrl,
@@ -87,7 +93,7 @@ class MediaExtractorRouter(
                     }
                 } else null
 
-                embedJob.await() ?: cobaltJob?.await()
+                gqlJob.await() ?: embedJob.await() ?: cobaltJob?.await()
             }
             if (igFast != null) {
                 return@withContext Result.success(igFast)
