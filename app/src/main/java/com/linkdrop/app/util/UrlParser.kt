@@ -10,7 +10,7 @@ object UrlParser {
 
     private val TRACKING_PARAMS = setOf(
         "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
-        "fbclid", "igshid", "igsh", "gclid", "mc_cid", "mc_eid",
+        "fbclid", "igshid", "igsh", "cnvx", "efg", "gclid", "mc_cid", "mc_eid",
         "si", "feature", "pp", "ref", "ref_src", "ref_url",
         "share_id", "sender_device", "is_from_webapp", "web_id"
     )

@@ -94,10 +94,12 @@ class MediaExtractorRouter(
             }
         }
 
-        // Tier 2: Universal Path via yt-dlp (capped at 12s so Share Sheet never hangs indefinitely)
+        // Tier 2: Universal Path via yt-dlp (18s for Instagram, 12s for other platforms)
         onStatus("Querying yt-dlp…")
         var ytDlpError: Throwable? = null
-        val ytDlpResult = withTimeoutOrNull(12_000L) {
+        val ytDlpTimeoutMs = if (platform == SourcePlatform.INSTAGRAM) 18_000L else 12_000L
+        var ytDlpTimedOut = false
+        val ytDlpResult = withTimeoutOrNull(ytDlpTimeoutMs) {
             runCatching {
                 ytDlpClient.extract(
                     url = resolvedUrl,
@@ -105,6 +107,9 @@ class MediaExtractorRouter(
                     includePlaylists = prefs.includePlaylists
                 )
             }.onFailure { ytDlpError = it }.getOrNull()
+        }
+        if (ytDlpResult == null && ytDlpError == null) {
+            ytDlpTimedOut = true
         }
         if (ytDlpResult != null && ytDlpResult.formats.isNotEmpty()) {
             return@withContext Result.success(ytDlpResult)
@@ -150,10 +155,13 @@ class MediaExtractorRouter(
         }
 
         Result.failure(
-            ytDlpError ?: if (platform == SourcePlatform.INSTAGRAM) {
-                IllegalStateException("ERROR: [Instagram] empty media response — login required for this Reel.")
-            } else {
-                IllegalStateException("Could not find a public downloadable stream for this link.")
+            ytDlpError ?: when {
+                ytDlpTimedOut && platform == SourcePlatform.INSTAGRAM ->
+                    IllegalStateException("Timed out fetching this Instagram Reel. Tap Retry or try again.")
+                platform == SourcePlatform.INSTAGRAM ->
+                    IllegalStateException("ERROR: [Instagram] empty media response — login required for this Reel.")
+                else ->
+                    IllegalStateException("Could not find a public downloadable stream for this link.")
             }
         )
     }

@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -225,39 +227,41 @@ fun FormatSheetContent(
                             onDownloadSelected = onSelectPlaylist
                         )
                     } else {
-                        targetState.alreadySavedPath?.let { existingPath ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp, vertical = 4.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    .clickable {
-                                        com.linkdrop.app.util.FileActions.openFile(context, existingPath)
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Already saved on device",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = "Open →",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            targetState.alreadySavedPath?.let { existingPath ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 24.dp, vertical = 4.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .clickable {
+                                            com.linkdrop.app.util.FileActions.openFile(context, existingPath)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Already saved on device",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "Open →",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
+                            SingleMediaSheetBody(
+                                metadata = meta,
+                                fastDownloadEnabled = fastDownloadEnabled,
+                                preferredVideoLabel = preferredVideoLabel,
+                                onToggleFastDownload = onToggleFastDownload,
+                                onSelectFormat = onSelectFormat
+                            )
                         }
-                        SingleMediaSheetBody(
-                            metadata = meta,
-                            fastDownloadEnabled = fastDownloadEnabled,
-                            preferredVideoLabel = preferredVideoLabel,
-                            onToggleFastDownload = onToggleFastDownload,
-                            onSelectFormat = onSelectFormat
-                        )
                     }
                 }
             }
@@ -303,6 +307,11 @@ private fun SingleMediaSheetBody(
         trimEnd = trimEnd
     )
 
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+    ) {
     // Minimal media header
     Row(
         modifier = Modifier
@@ -524,7 +533,8 @@ private fun SingleMediaSheetBody(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
-                .height(48.dp),
+                .height(48.dp)
+                .pressScale(0.975f),
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
@@ -536,6 +546,7 @@ private fun SingleMediaSheetBody(
                 style = MaterialTheme.typography.labelLarge
             )
         }
+    }
     }
 }
 

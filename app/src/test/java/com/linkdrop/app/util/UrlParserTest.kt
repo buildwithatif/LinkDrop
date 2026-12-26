@@ -19,7 +19,7 @@ class UrlParserTest {
     fun stripsInstagramAndTwitterTrackingParams() {
         assertEquals(
             "https://www.instagram.com/reel/CxYZ123/",
-            UrlParser.extractFirstUrl("https://www.instagram.com/reel/CxYZ123/?igsh=xyz&utm_source=ig_web")
+            UrlParser.extractFirstUrl("https://www.instagram.com/reel/CxYZ123/?cnvx=Ymt3c2xxOXVhZ3Nu&igsh=xyz&utm_source=ig_web")
         )
         assertEquals(
             "https://x.com/user/status/12345",

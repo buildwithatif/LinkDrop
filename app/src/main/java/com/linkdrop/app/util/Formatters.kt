@@ -104,7 +104,7 @@ object Formatters {
             lower.contains("timeout") || lower.contains("timed out") ->
                 "Timed out waiting for a response. Retry or check your network."
             isInstagramLoginWall(raw) ->
-                "Instagram blocked anonymous access for this Reel. Try updating yt-dlp or add an optional Cobalt API endpoint in Settings."
+                "Instagram restricted anonymous access for this Reel (private/age-gated/rate-limited). Try again later or add an optional Cobalt endpoint in Settings."
             lower.contains("not a bot") || fullLower.contains("not a bot") ->
                 "YouTube triggered a bot check on your IP. Try switching network (Wi-Fi / 5G) or updating yt-dlp."
             lower.contains("requested format is not available") ->
