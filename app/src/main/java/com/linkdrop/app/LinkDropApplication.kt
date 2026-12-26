@@ -39,6 +39,21 @@ sealed interface EngineUpdateState {
     data class Error(val message: String) : EngineUpdateState
 }
 
+sealed interface AppUpdateState {
+    data object Idle : AppUpdateState
+    data object Checking : AppUpdateState
+    data object UpToDate : AppUpdateState
+    data class Available(val info: AppReleaseInfo) : AppUpdateState
+    data class Downloading(
+        val info: AppReleaseInfo,
+        val progress: Float,
+        val downloadedBytes: Long,
+        val totalBytes: Long
+    ) : AppUpdateState
+    data class ReadyToInstall(val info: AppReleaseInfo, val apkFile: java.io.File) : AppUpdateState
+    data class Error(val message: String, val info: AppReleaseInfo? = null) : AppUpdateState
+}
+
 class LinkDropApplication : Application(), SingletonImageLoader.Factory {
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -52,12 +67,16 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
 
     private val initDeferred = CompletableDeferred<Boolean>()
     private val updateMutex = Mutex()
+    private var appUpdateDownloadJob: kotlinx.coroutines.Job? = null
 
     private val _engineUpdateState = MutableStateFlow<EngineUpdateState>(EngineUpdateState.Idle)
     val engineUpdateState: StateFlow<EngineUpdateState> = _engineUpdateState.asStateFlow()
 
     private val _availableAppUpdate = MutableStateFlow<AppReleaseInfo?>(null)
     val availableAppUpdate: StateFlow<AppReleaseInfo?> = _availableAppUpdate.asStateFlow()
+
+    private val _appUpdateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+    val appUpdateState: StateFlow<AppUpdateState> = _appUpdateState.asStateFlow()
 
     @Volatile
     var isYoutubeDlReady: Boolean = false
@@ -81,6 +100,7 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
         appScope.launch(Dispatchers.IO) {
             runCatching { downloadRepository.resetStuckActiveToPaused() }
             runCatching { com.linkdrop.app.util.FileActions.cleanupAllOrphanedStaging(this@LinkDropApplication) }
+            runCatching { com.linkdrop.app.util.AppUpdateInstaller.cleanupOldUpdateApks(this@LinkDropApplication) }
         }
         appScope.launch(Dispatchers.IO) {
             initNativeEnginesSafely()
@@ -92,10 +112,62 @@ class LinkDropApplication : Application(), SingletonImageLoader.Factory {
         }
     }
 
-    suspend fun checkForAppUpdate(): AppReleaseInfo? {
-        val info = updateChecker.checkLatestRelease()
-        _availableAppUpdate.value = info
-        return info
+    suspend fun checkForAppUpdate(): com.linkdrop.app.util.UpdateCheckResult {
+        _appUpdateState.value = AppUpdateState.Checking
+        val result = updateChecker.checkLatestReleaseDetailed()
+        when (result) {
+            is com.linkdrop.app.util.UpdateCheckResult.Available -> {
+                _availableAppUpdate.value = result.info
+                _appUpdateState.value = AppUpdateState.Available(result.info)
+            }
+            com.linkdrop.app.util.UpdateCheckResult.UpToDate -> {
+                _availableAppUpdate.value = null
+                _appUpdateState.value = AppUpdateState.UpToDate
+            }
+            is com.linkdrop.app.util.UpdateCheckResult.Error -> {
+                _appUpdateState.value = AppUpdateState.Error(result.message, _availableAppUpdate.value)
+            }
+        }
+        return result
+    }
+
+    fun startAppUpdateDownload(info: AppReleaseInfo) {
+        val url = info.apkDownloadUrl
+        if (url.isNullOrBlank()) {
+            _appUpdateState.value = AppUpdateState.Error("No APK attached to ${info.tagName}.", info)
+            return
+        }
+        appUpdateDownloadJob?.cancel()
+        val destFile = com.linkdrop.app.util.AppUpdateInstaller.getUpdateApkFile(this, info.tagName)
+        _appUpdateState.value = AppUpdateState.Downloading(info, 0f, 0L, info.apkSizeBytes)
+        appUpdateDownloadJob = appScope.launch(Dispatchers.IO) {
+            val result = updateChecker.downloadApk(
+                url = url,
+                destFile = destFile,
+                expectedSizeBytes = info.apkSizeBytes
+            ) { downloaded, total, progress ->
+                _appUpdateState.value = AppUpdateState.Downloading(info, progress, downloaded, total)
+            }
+            result.onSuccess { file ->
+                _appUpdateState.value = AppUpdateState.ReadyToInstall(info, file)
+                withContext(Dispatchers.Main) {
+                    com.linkdrop.app.util.AppUpdateInstaller.launchInstaller(this@LinkDropApplication, file)
+                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) return@onFailure
+                _appUpdateState.value = AppUpdateState.Error(
+                    err.localizedMessage ?: "Failed to download update.",
+                    info
+                )
+            }
+        }
+    }
+
+    fun cancelAppUpdateDownload() {
+        appUpdateDownloadJob?.cancel()
+        appUpdateDownloadJob = null
+        val info = _availableAppUpdate.value
+        _appUpdateState.value = if (info != null) AppUpdateState.Available(info) else AppUpdateState.Idle
     }
 
     suspend fun awaitYoutubeDlReady(timeoutMs: Long = 15_000L): Boolean {

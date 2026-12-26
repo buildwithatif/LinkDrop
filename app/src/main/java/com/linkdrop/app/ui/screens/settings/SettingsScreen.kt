@@ -57,8 +57,10 @@ fun SettingsScreen(
     val prefs by viewModel.preferences.collectAsState()
     val engineState by viewModel.engineUpdateState.collectAsState()
     val appUpdate by viewModel.availableAppUpdate.collectAsState()
+    val appUpdateState by viewModel.appUpdateState.collectAsState()
     val isCheckingApp by viewModel.isCheckingAppUpdate.collectAsState()
     val isUpdating = engineState is EngineUpdateState.Checking
+    var showUpdateSheet by remember { mutableStateOf(false) }
 
     var cobaltUrlDraft by remember { mutableStateOf(prefs.cobaltApiUrl) }
     var cobaltKeyDraft by remember { mutableStateOf(prefs.cobaltApiKey) }
@@ -101,21 +103,32 @@ fun SettingsScreen(
                 onCheckedChange = viewModel::setAutoUpdateYtDlp
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            val appSubtitle = when (val st = appUpdateState) {
+                is com.linkdrop.app.AppUpdateState.Downloading ->
+                    "Downloading ${st.info.tagName} (${(st.progress * 100).toInt()}%)"
+                is com.linkdrop.app.AppUpdateState.ReadyToInstall ->
+                    "${st.info.tagName} ready to install"
+                is com.linkdrop.app.AppUpdateState.Error ->
+                    st.message
+                is com.linkdrop.app.AppUpdateState.UpToDate ->
+                    "v${BuildConfig.VERSION_NAME} · Up to date"
+                else -> appUpdate?.let { "New release ${it.tagName} available" } ?: "v${BuildConfig.VERSION_NAME}"
+            }
+            val appTrailing = when {
+                isCheckingApp || appUpdateState is com.linkdrop.app.AppUpdateState.Checking -> "Checking…"
+                appUpdateState is com.linkdrop.app.AppUpdateState.Downloading -> "View"
+                appUpdateState is com.linkdrop.app.AppUpdateState.ReadyToInstall -> "Install →"
+                appUpdate != null -> "Update →"
+                else -> "Check"
+            }
             SettingActionRow(
                 title = "LinkDrop app",
-                subtitle = appUpdate?.let { "New release ${it.tagName} available" } ?: "v${BuildConfig.VERSION_NAME}",
-                trailing = when {
-                    isCheckingApp -> "Checking…"
-                    appUpdate != null -> "Download →"
-                    else -> "Check"
-                },
+                subtitle = appSubtitle,
+                trailing = appTrailing,
                 onClick = {
                     val info = appUpdate
                     if (info != null) {
-                        val url = info.apkDownloadUrl ?: info.releaseUrl
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        }
+                        showUpdateSheet = true
                     } else {
                         viewModel.checkForAppUpdate()
                     }
@@ -330,6 +343,18 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                 modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+    }
+
+    if (showUpdateSheet) {
+        appUpdate?.let { release ->
+            com.linkdrop.app.ui.components.AppUpdateBottomSheet(
+                releaseInfo = release,
+                updateState = appUpdateState,
+                onStartDownload = viewModel::startAppUpdateDownload,
+                onCancelDownload = viewModel::cancelAppUpdateDownload,
+                onDismiss = { showUpdateSheet = false }
             )
         }
     }

@@ -42,6 +42,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     val engineUpdateState: StateFlow<EngineUpdateState> = app.engineUpdateState
     val availableAppUpdate: StateFlow<AppReleaseInfo?> = app.availableAppUpdate
+    val appUpdateState: StateFlow<com.linkdrop.app.AppUpdateState> = app.appUpdateState
+
+    fun startAppUpdateDownload(info: AppReleaseInfo) = app.startAppUpdateDownload(info)
+    fun cancelAppUpdateDownload() = app.cancelAppUpdateDownload()
 
     private val _urlInput = MutableStateFlow("")
     val urlInput: StateFlow<String> = _urlInput.asStateFlow()

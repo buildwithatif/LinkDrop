@@ -1,59 +1,17 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Subtle precision inner halo ring -->
+    <!-- L-Drop geometric monogram (fits inside 31..77, centered in 66dp safe zone) -->
+    <!-- Solid architectural L (Link) -->
     <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M54,54m-29,0a29,29 0,1 1,58 0a29,29 0,1 1,-58 0"
-        android:strokeWidth="1.2"
-        android:strokeColor="#2BFFFFFF" />
+        android:fillColor="#0B0B0D"
+        android:pathData="M31,30H44V65H77V78H31Z" />
 
-    <!-- Minimalist architectural drop/link cradle arc (open top) -->
+    <!-- Solid downward wedge (Drop), equal 6dp channels from stem & floor -->
     <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M34.5,58v6.5C34.5,69.8 38.8,74 44.1,74h19.8c5.3,0 9.6,-4.2 9.6,-9.5V58"
-        android:strokeWidth="4.6"
-        android:strokeColor="#D4D4D8"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-
-    <!-- Sculpted descending shaft + chevron arrow -->
-    <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M54,32v28.5"
-        android:strokeWidth="5.2"
-        android:strokeLineCap="round">
-        <aapt:attr name="android:strokeColor">
-            <gradient
-                android:endX="54"
-                android:endY="61"
-                android:startX="54"
-                android:startY="32"
-                android:type="linear">
-                <item
-                    android:color="#FFFFFF"
-                    android:offset="0" />
-                <item
-                    android:color="#E4E4E7"
-                    android:offset="1" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M42.5,50.5L54,62l11.5,-11.5"
-        android:strokeWidth="5.2"
-        android:strokeColor="#FFFFFF"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-
-    <!-- Subtle emerald live-accent dot -->
-    <path
-        android:fillColor="#22C55E"
-        android:pathData="M67.5,35.5m-2.8,0a2.8,2.8 0,1 1,5.6 0a2.8,2.8 0,1 1,-5.6 0" />
+        android:fillColor="#0B0B0D"
+        android:pathData="M50,30H77L63.5,59Z" />
 </vector>

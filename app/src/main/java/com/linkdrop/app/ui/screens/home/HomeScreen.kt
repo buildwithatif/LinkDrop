@@ -48,7 +48,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,8 +97,10 @@ fun HomeScreen(
     val prefs by viewModel.preferences.collectAsState()
     val engineState by viewModel.engineUpdateState.collectAsState()
     val appUpdate by viewModel.availableAppUpdate.collectAsState()
+    val appUpdateState by viewModel.appUpdateState.collectAsState()
     val sheetState by viewModel.sheetState.collectAsState()
     val isSheetVisible by viewModel.isSheetVisible.collectAsState()
+    var showUpdateSheet by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
 
     fun deleteWithUndo(item: DownloadItem) {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -166,17 +171,17 @@ fun HomeScreen(
         // Subtle in-app update notice (only shown when newer GitHub release exists)
         appUpdate?.let { release ->
             item {
+                val actionLabel = when (val st = appUpdateState) {
+                    is com.linkdrop.app.AppUpdateState.Downloading -> "${(st.progress * 100).toInt()}%"
+                    is com.linkdrop.app.AppUpdateState.ReadyToInstall -> "Install →"
+                    else -> "Update →"
+                }
                 Column {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .pressScale(0.985f)
-                            .clickable {
-                                val target = release.apkDownloadUrl ?: release.releaseUrl
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
-                                }
-                            }
+                            .clickable { showUpdateSheet = true }
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -187,8 +192,8 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.weight(1f))
                         Text(
-                            text = "Download →",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = actionLabel,
+                            style = TabularLabelStyle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -441,6 +446,18 @@ fun HomeScreen(
                     onNavigateToSettings()
                 },
                 onDismiss = viewModel::dismissSheet
+            )
+        }
+    }
+
+    if (showUpdateSheet) {
+        appUpdate?.let { release ->
+            com.linkdrop.app.ui.components.AppUpdateBottomSheet(
+                releaseInfo = release,
+                updateState = appUpdateState,
+                onStartDownload = viewModel::startAppUpdateDownload,
+                onCancelDownload = viewModel::cancelAppUpdateDownload,
+                onDismiss = { showUpdateSheet = false }
             )
         }
     }

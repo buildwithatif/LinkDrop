@@ -27,6 +27,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     val engineUpdateState: StateFlow<EngineUpdateState> = app.engineUpdateState
     val availableAppUpdate: StateFlow<AppReleaseInfo?> = app.availableAppUpdate
+    val appUpdateState: StateFlow<com.linkdrop.app.AppUpdateState> = app.appUpdateState
 
     private val _isCheckingAppUpdate = MutableStateFlow(false)
     val isCheckingAppUpdate: StateFlow<Boolean> = _isCheckingAppUpdate.asStateFlow()
@@ -46,15 +47,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         if (_isCheckingAppUpdate.value) return
         _isCheckingAppUpdate.value = true
         viewModelScope.launch {
-            val info = app.checkForAppUpdate()
-            if (info == null) {
-                Toast.makeText(app, "LinkDrop is up to date", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(app, "Update available: ${info.tagName}", Toast.LENGTH_SHORT).show()
+            when (val res = app.checkForAppUpdate()) {
+                is com.linkdrop.app.util.UpdateCheckResult.Available ->
+                    Toast.makeText(app, "Update available: ${res.info.tagName}", Toast.LENGTH_SHORT).show()
+                com.linkdrop.app.util.UpdateCheckResult.UpToDate ->
+                    Toast.makeText(app, "LinkDrop is up to date", Toast.LENGTH_SHORT).show()
+                is com.linkdrop.app.util.UpdateCheckResult.Error ->
+                    Toast.makeText(app, res.message, Toast.LENGTH_LONG).show()
             }
             _isCheckingAppUpdate.value = false
         }
     }
+
+    fun startAppUpdateDownload(info: AppReleaseInfo) = app.startAppUpdateDownload(info)
+    fun cancelAppUpdateDownload() = app.cancelAppUpdateDownload()
 
     fun setThemeMode(mode: AppThemeMode) {
         viewModelScope.launch { app.settingsDataStore.setThemeMode(mode) }
